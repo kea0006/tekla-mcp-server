@@ -205,6 +205,19 @@ internal static class ToolHelpers
         return result;
     }
 
+    public static PartFileCreateResult Write(
+        ITeklaModelService model, string? expectedModelPath, Func<PartFileCreateResult> write)
+    {
+        var target = ResolveTarget(model, expectedModelPath);
+        var result = write();
+        result.Write.Target = target;
+        if (result.Write.Applied && result.InvalidRows > 0)
+            throw new ModelContextProtocol.McpException(
+                "apply=true refused: the page has invalid rows, nothing was created. " + result.Message);
+        if (result.ValidRows > 0) FailIfNothingApplied(result.Write);
+        return result;
+    }
+
     /// <summary>Save/open: the target is the model open when the call starts (saved or closed).</summary>
     public static ModelFileOperationResult Write(
         ITeklaModelService model, string? expectedModelPath, Func<ModelFileOperationResult> write)

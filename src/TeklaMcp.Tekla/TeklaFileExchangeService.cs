@@ -112,6 +112,28 @@ public sealed partial class TeklaModelService
         return UdaImportRunner.Run(policy, request, BackendName, new TeklaUdaImportTarget(model));
     }
 
+    public PartFileCreateResult CreatePartsFromFile(PartFileCreateRequest request)
+    {
+        request = request ?? new PartFileCreateRequest();
+
+        TSM.Model model;
+        try
+        {
+            model = GetConnectedModel();
+        }
+        catch (Exception ex)
+        {
+            return new PartFileCreateResult
+            {
+                Write = new WriteResult { Operation = "create_from_file", Applied = false, Backend = BackendName },
+                Message = ErrorText.Flatten(ex),
+            };
+        }
+
+        var policy = FilePathPolicy.FromEnvironment(TryGetModelFolder(model));
+        return PartFileImportRunner.Run(policy, request, BackendName, CreateParts);
+    }
+
     // ------------------------------------------------------------------- sources ----
 
     private static IEnumerable<DataRow> StreamPartRows(

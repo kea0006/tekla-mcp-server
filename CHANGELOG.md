@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `tekla_create_parts_from_file`: create hundreds or thousands of parts from a flat jsonl/csv
+  file instead of a tool call or a script — beams, columns, plates and curved polybeams (arc
+  midpoints in `points`), explicit position with offsets, fitting planes and `uda:NAME` columns.
+  Preview by default; a page with an invalid row creates nothing; pages with `maxObjects` +
+  `cursor`. Found on a Tekla 2026 roof model where ~1,300 battens and boards had to go through
+  three 30,000-character scripts, each sent twice (check + run).
+- `PartSpec` (and so `tekla_create_beams`) accepts `kind="polybeam"` with `arcPointIndices`,
+  plus `fittings` and `udas`.
+
 ## [0.9.1] - 2026-12-07
 
 Patch release addressing the Tekla 2026 field reports

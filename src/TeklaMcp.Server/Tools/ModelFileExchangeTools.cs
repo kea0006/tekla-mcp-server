@@ -143,6 +143,48 @@ public static class ModelFileExchangeTools
             Cursor = cursor,
         }));
 
+    [McpServerTool(Name = "tekla_create_parts_from_file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description(
+        "Create many parts at once from a jsonl/csv file — the way to build hundreds or thousands of " +
+        "members computed outside Tekla (purlins, battens, boards, bracing) without putting their " +
+        "coordinates in a tool call or a script. One row = one part, flat columns only:\n" +
+        "kind (beam|column|plate|polybeam, required); sx,sy,sz,ex,ey,ez (beam/column ends, mm); " +
+        "points 'x,y,z;x,y,z,arc;...' (plate/polybeam contour — a 4th field 'arc' marks a polybeam " +
+        "point as an arc midpoint, so a curved member is start;mid,arc;end); profile (required), " +
+        "material, name, class; plane/rotation/depth (MIDDLE/LEFT/RIGHT, FRONT/TOP/BACK/BELOW, " +
+        "MIDDLE/FRONT/BEHIND) and planeOffset/rotationOffset/depthOffset; fittings " +
+        "'ox,oy,oz,xx,xy,xz,yx,yy,yz;...' (plane origin, axis X, axis Y — a fitting plane cut into " +
+        "the part right after creation); uda:NAME for any user-defined attribute.\n" +
+        "Example jsonl row: {\"kind\":\"beam\",\"sx\":0,\"sy\":0,\"sz\":3500,\"ex\":4000,\"ey\":0," +
+        "\"ez\":3600,\"profile\":\"IPE160\",\"material\":\"S235JR\",\"name\":\"PANNE\",\"class\":\"6\"," +
+        "\"plane\":\"MIDDLE\",\"rotation\":\"TOP\",\"depth\":\"BEHIND\",\"rotationOffset\":8.4}.\n" +
+        "Coordinates are GLOBAL. Every created part gets MCP_ORIGIN='mcp:create'.\n" +
+        "SAFETY: apply=false by default — run once, read the counters (validRows, invalidRows, " +
+        "fittingsRequested), then re-run with apply=true. A page with any invalid row creates " +
+        "nothing. The file must sit under an allowed root (TEKLA_MCP_FILE_ROOT; by default " +
+        "%LOCALAPPDATA%\\TeklaMcp\\exchange and the open model's folder).\n" +
+        "PAGING: creation runs inside Tekla and a client waits ~60 s — pass maxObjects (~500 parts, " +
+        "fewer with many fittings) and, while truncated=true, repeat with cursor=nextCursor and " +
+        "otherwise identical arguments (preview and apply alike).")]
+    public static PartFileCreateResult CreatePartsFromFile(
+        ITeklaModelService model,
+        [Description("Absolute path of the input file (jsonl or csv).")] string path,
+        [Description("Safety switch: set true to create. Default false = preview only, nothing is created.")]
+        bool apply = false,
+        [Description("File format: 'jsonl' or 'csv'. Empty = inferred from the extension.")]
+        string? format = null,
+        [Description("Cap the number of file rows processed in this call.")] int? maxObjects = null,
+        [Description("Continuation cursor from the previous page's nextCursor.")] string? cursor = null,
+        [Description(ToolHelpers.ExpectedModelPathDescription)] string? expectedModelPath = null)
+        => ToolHelpers.Write(model, expectedModelPath, () => model.CreatePartsFromFile(new PartFileCreateRequest
+        {
+            Path = path,
+            Format = format,
+            Apply = apply,
+            MaxObjects = maxObjects,
+            Cursor = cursor,
+        }));
+
     [McpServerTool(Name = "tekla_export_reference_objects_file", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description(
         "Export reference-model (IFC) objects TO A FILE ON DISK: external IFC GUID, entity, name, " +

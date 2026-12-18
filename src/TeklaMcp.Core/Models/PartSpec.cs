@@ -10,8 +10,12 @@ namespace TeklaMcp.Core.Models;
 /// </summary>
 public sealed class PartSpec
 {
-    /// <summary>"beam" | "column" | "plate". A column is a vertical beam (Start below End).</summary>
-    [Description("beam, column, or plate.")]
+    /// <summary>
+    /// "beam" | "column" | "plate" | "polybeam". A column is a vertical beam (Start below End).
+    /// A polybeam follows <see cref="Contour"/>; indices in <see cref="ArcPointIndices"/> mark the
+    /// points that are arc midpoints (CHAMFER_ARC_POINT), so a curved member is three points.
+    /// </summary>
+    [Description("beam, column, plate, or polybeam.")]
     public string Kind { get; set; } = "beam";
 
     /// <summary>Start point (beam/column). Bottom point for a column.</summary>
@@ -22,9 +26,24 @@ public sealed class PartSpec
     [Description("Global end/top point for a beam or column.")]
     public Point3D? End { get; set; }
 
-    /// <summary>Contour points for a plate (3+ points, in order).</summary>
-    [Description("Three or more global contour points for a plate.")]
+    /// <summary>Contour points for a plate (3+ points) or a polybeam (2+ points), in order.</summary>
+    [Description("Global contour points: three or more for a plate, two or more for a polybeam.")]
     public List<Point3D> Contour { get; set; } = new List<Point3D>();
+
+    /// <summary>
+    /// Polybeam only: zero-based indices into <see cref="Contour"/> of the points that are arc
+    /// midpoints. The arc runs through the previous point, this one and the next one.
+    /// </summary>
+    [Description("Polybeam only: zero-based Contour indices that are arc midpoints.")]
+    public List<int> ArcPointIndices { get; set; } = new List<int>();
+
+    /// <summary>Fitting planes cut into the created part right after it is inserted.</summary>
+    [Description("Optional fitting planes applied to the created part.")]
+    public List<FittingSpec> Fittings { get; set; } = new List<FittingSpec>();
+
+    /// <summary>User-defined attributes written on the created part (declared type respected).</summary>
+    [Description("Optional UDA values written on the created part.")]
+    public Dictionary<string, string> Udas { get; set; } = new Dictionary<string, string>();
 
     /// <summary>Profile string, e.g. "HEA300", "IPE200", "PL20*400". For plates, "PL{thickness}".</summary>
     [Description("Tekla profile, e.g. HEA300, IPE200, or PL20*400.")]
@@ -52,4 +71,21 @@ public sealed class PartSpec
     /// </summary>
     [Description("Optional source part GUID whose Position is copied first.")]
     public string? MatchPositionGuid { get; set; }
+}
+
+/// <summary>
+/// A fitting plane in GLOBAL coordinates: the plane through <see cref="Origin"/> spanned by
+/// <see cref="AxisX"/> and <see cref="AxisY"/>. Tekla keeps the side of the part that holds its
+/// reference line and removes the rest.
+/// </summary>
+public sealed class FittingSpec
+{
+    /// <summary>A point of the plane.</summary>
+    public Point3D Origin { get; set; } = new Point3D();
+
+    /// <summary>First in-plane direction.</summary>
+    public Point3D AxisX { get; set; } = new Point3D(1, 0, 0);
+
+    /// <summary>Second in-plane direction (not parallel to AxisX).</summary>
+    public Point3D AxisY { get; set; } = new Point3D(0, 0, 1);
 }

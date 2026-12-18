@@ -117,7 +117,8 @@ const string serverInstructions =
     "BULK DATA IN AND OUT goes through a file, never through your context: tekla_export_parts_file " +
     "(objects with optional solidAabb/coordSystem/contourPoints/cog/uda:NAME), " +
     "tekla_export_reference_objects_file (IFC objects with world AABB + placement) and " +
-    "tekla_set_udas_from_file (GUID-keyed UDA writes). Reach for them as soon as the job involves " +
+    "tekla_set_udas_from_file (GUID-keyed UDA writes) and tekla_create_parts_from_file (one row per " +
+    "part: beams, plates, curved polybeams, fittings, UDAs). Reach for them as soon as the job involves " +
     "more than a few hundred objects or per-object geometry — do NOT page thousands of rows through " +
     "tekla_find_objects/tekla_get_reference_geometry, and do NOT put long GUID lists in a script. " +
     "They only accept absolute paths under the configured roots (TEKLA_MCP_FILE_ROOT, default " +

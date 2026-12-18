@@ -1172,6 +1172,7 @@ public sealed partial class TeklaModelService : ITeklaModelService
                         // an object that IS in the model look uncreated.
                         result.CreatedCount++;
                         created.SetUserProperty("MCP_ORIGIN", "mcp:create");
+                        ApplyCreateExtras(created, spec, result.Errors);
                         var info = Map(created);
                         if (info != null)
                         {
@@ -1974,6 +1975,27 @@ public sealed partial class TeklaModelService : ITeklaModelService
     {
         var kind = (spec.Kind ?? "beam").Trim().ToLowerInvariant();
 
+        if (kind == "polybeam")
+        {
+            if (spec.Contour is null || spec.Contour.Count < 2) return null;
+            var arcs = new HashSet<int>(spec.ArcPointIndices ?? new List<int>());
+            var poly = new TSM.PolyBeam();
+            for (var i = 0; i < spec.Contour.Count; i++)
+            {
+                var chamfer = arcs.Contains(i)
+                    ? new TSM.Chamfer(0, 0, TSM.Chamfer.ChamferTypeEnum.CHAMFER_ARC_POINT)
+                    : new TSM.Chamfer();
+                poly.AddContourPoint(new TSM.ContourPoint(ToPoint(spec.Contour[i]), chamfer));
+            }
+            if (!string.IsNullOrWhiteSpace(spec.Profile)) poly.Profile.ProfileString = spec.Profile;
+            if (!string.IsNullOrWhiteSpace(spec.Material)) poly.Material.MaterialString = spec.Material;
+            if (!string.IsNullOrWhiteSpace(spec.Class)) poly.Class = spec.Class;
+            if (!string.IsNullOrWhiteSpace(spec.Name)) poly.Name = spec.Name;
+            ApplyMatchedAndExplicitPosition(
+                model, poly, spec.MatchPositionGuid, spec.Position);
+            return poly.Insert() ? poly : null;
+        }
+
         if (kind == "plate")
         {
             if (spec.Contour is null || spec.Contour.Count < 3) return null;
@@ -2013,6 +2035,47 @@ public sealed partial class TeklaModelService : ITeklaModelService
         return beam.Insert() ? beam : null;
     }
 
+    /// <summary>
+    /// Fittings and UDAs of a just-inserted part. A failure here is reported per part and never
+    /// undoes the insert: the part exists, the caller must see it as created.
+    /// Fitting = the pattern verified live on Tekla 2026 (Father + Plane{Origin, AxisX, AxisY}).
+    /// </summary>
+    private static void ApplyCreateExtras(TSM.ModelObject created, PartSpec spec, List<string> errors)
+    {
+        if (created is TSM.Part part && spec.Fittings != null)
+        {
+            foreach (var f in spec.Fittings)
+            {
+                var fitting = new TSM.Fitting
+                {
+                    Father = part,
+                    Plane = new TSM.Plane
+                    {
+                        Origin = ToPoint(f.Origin),
+                        AxisX = new TSG.Vector(f.AxisX.X, f.AxisX.Y, f.AxisX.Z),
+                        AxisY = new TSG.Vector(f.AxisY.X, f.AxisY.Y, f.AxisY.Z),
+                    },
+                };
+                if (!fitting.Insert())
+                    errors.Add("Fitting refused on " + ModelGuid(created) + " at (" +
+                               f.Origin.X.ToString("F0", CultureInfo.InvariantCulture) + ", " +
+                               f.Origin.Y.ToString("F0", CultureInfo.InvariantCulture) + ", " +
+                               f.Origin.Z.ToString("F0", CultureInfo.InvariantCulture) + ").");
+            }
+        }
+
+        if (spec.Udas != null && spec.Udas.Count > 0)
+        {
+            var problems = CheckUdaUpdateTypes(spec.Udas);
+            if (problems.Count > 0)
+            {
+                errors.Add("UDAs not written on " + ModelGuid(created) + ": " + string.Join("; ", problems));
+                return;
+            }
+            ApplyUdaUpdates(created, spec.Udas, out _);
+        }
+    }
+
     /// <summary>Build a believable preview DTO from a spec WITHOUT touching Tekla.</summary>
     private static ModelObjectInfo PreviewInfo(PartSpec spec)
     {
@@ -2020,7 +2083,7 @@ public sealed partial class TeklaModelService : ITeklaModelService
         var info = new ModelObjectInfo
         {
             Guid = "(preview)",
-            Type = kind == "plate" ? "ContourPlate" : (kind == "column" ? "Column" : "Beam"),
+            Type = kind == "plate" ? "ContourPlate" : kind == "polybeam" ? "PolyBeam" : (kind == "column" ? "Column" : "Beam"),
             Name = spec.Name ?? "",
             Class = spec.Class ?? "",
             Profile = spec.Profile ?? "",

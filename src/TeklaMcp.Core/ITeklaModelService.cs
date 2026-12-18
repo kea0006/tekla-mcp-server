@@ -250,6 +250,15 @@ public interface ITeklaModelService
     UdaFileWriteResult SetUdasFromFile(UdaFileWriteRequest request);
 
     /// <summary>
+    /// Create parts (beams, columns, plates, curved polybeams, with fittings and UDAs) from a
+    /// flat jsonl/csv file, one row per part — for batches too large to send in a tool call.
+    /// Same preview/apply contract as <see cref="CreateParts"/>; pages through the file with
+    /// <see cref="PartFileCreateRequest.MaxObjects"/>/<see cref="PartFileCreateRequest.Cursor"/>.
+    /// A page with an invalid row creates nothing. Never throws.
+    /// </summary>
+    PartFileCreateResult CreatePartsFromFile(PartFileCreateRequest request);
+
+    /// <summary>
     /// Stream reference-model (IFC) objects into a file: external GUID, entity, names, world
     /// AABB and placement, with the same paging contract as
     /// <see cref="ExportObjectsToFile"/>. Uses the same best-effort geometry resolution as

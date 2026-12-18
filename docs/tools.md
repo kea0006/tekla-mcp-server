@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **120 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **121 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 70
+approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 71
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -97,6 +97,7 @@ instead; the response carries counters only.
 |---|---|
 | `tekla_export_parts_file` | Stream matching objects to a jsonl/csv file: identity, bill-of-materials fields, and on request `solidAabb`, `startPoint`/`endPoint`, `contourPoints`, `coordSystem`, `cog`, `finish` and any `uda:NAME`. The usual filters plus `udaIsEmpty`; physical parts by default. Pages via `maxObjects` + `cursor` + `append`; `maxSeconds` stops a slow page between objects. |
 | `tekla_set_udas_from_file` | Apply UDA values to many objects from a GUID-keyed jsonl/csv file. `apply=false` by default; `overwriteNonEmpty=false` by default, so values a human already set are left alone (`skippedNonEmpty`). Pages via `maxObjects` + `cursor`. |
+| `tekla_create_parts_from_file` | Create many parts from a flat jsonl/csv file, one row per part: beams/columns (`sx..ez`), plates and curved polybeams (`points`, with `arc` midpoints), position (`plane`/`rotation`/`depth` + offsets), fitting planes (`fittings`) and `uda:NAME`. `apply=false` by default; a page with an invalid row creates nothing. Pages via `maxObjects` + `cursor`. |
 | `tekla_export_reference_objects_file` | Same, for reference-model (IFC) objects: external GUID, entity, names, world AABB and placement, with `entityFilter` and per-row `aabbSource`/`placementSource` honesty. Same paging, including `maxSeconds`. |
 
 > ⚠️ **`includeFaceAabb` is off by default.** Exact AABBs for reference objects come from an

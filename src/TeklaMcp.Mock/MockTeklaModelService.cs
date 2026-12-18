@@ -725,10 +725,13 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
 
             if (!apply) continue;
             _objects.Add(info);
-            _udasByGuid[guid] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            var udas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["MCP_ORIGIN"] = "mcp:create",
             };
+            if (spec.Udas != null)
+                foreach (var kv in spec.Udas) udas[kv.Key] = kv.Value;
+            _udasByGuid[guid] = udas;
             result.CreatedCount++;
             result.CreatedGuids.Add(guid);
         }
@@ -2209,7 +2212,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
         {
             Guid = guid,
             Id = id,
-            Type = kind == "plate" ? "ContourPlate" : (kind == "column" ? "Column" : "Beam"),
+            Type = kind == "plate" ? "ContourPlate" : kind == "polybeam" ? "PolyBeam" : (kind == "column" ? "Column" : "Beam"),
             Name = spec.Name ?? "",
             Class = spec.Class ?? "",
             Profile = spec.Profile ?? "",

@@ -409,6 +409,25 @@ whole reference model as capable of taking the application down, and gate it acc
 An AABB spanned by a face set that hit the per-object budget is too small and is labelled
 `aabbSource="tekla-faces-truncated"` rather than reported as exact.
 
+### Curved polybeams and fitting planes (`tekla_create_parts_from_file`)
+
+Verified live through `tekla_run_csharp` on Tekla 2026 (field model, 2026-12-18) before being
+moved into the backend:
+
+- A curved member is a `PolyBeam` of three `ContourPoint`s whose middle point carries
+  `new Chamfer(0, 0, Chamfer.ChamferTypeEnum.CHAMFER_ARC_POINT)`; the other points take
+  `new Chamfer()`.
+- `PL80*8` on a polybeam with `Rotation = TOP` stands on edge (80 high). For a flat bar, use
+  `Rotation = FRONT` — measured by intersecting the solid with test lines, not assumed.
+- `Fitting { Father = part, Plane = new Plane { Origin, AxisX, AxisY } }` then `Insert()`
+  trims the part at that plane; vertical planes tangent to a curved edge (AxisY = Z) were used
+  for ~900 boards with no refusal.
+- `Beam.Position.RotationOffset` sign convention for a member that must lie in a sloped plane
+  (purlins perpendicular to the rafter slope): with u = member axis, n = normalize(u × d) where d
+  is the supporting member's direction and n.z > 0, up0 = normalize(−ux·uz, −uy·uz, 1−uz²), the
+  offset is atan2(((up0 × n) · u), up0 · n) in degrees. Checked on one IPE180 (extent along n =
+  180, top on the reference line with MIDDLE/TOP/BEHIND).
+
 ## Known model-layer quirks (verified live)
 
 The drawing layer is labelled experimental, but the MODEL layer has its own sharp edges. These

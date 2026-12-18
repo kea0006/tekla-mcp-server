@@ -81,6 +81,13 @@ public sealed partial class MockTeklaModelService
             BackendName,
             new MockUdaImportTarget(this));
 
+    public PartFileCreateResult CreatePartsFromFile(PartFileCreateRequest request) =>
+        PartFileImportRunner.Run(
+            ResolveFilePolicy(),
+            request ?? new PartFileCreateRequest(),
+            BackendName,
+            (specs, apply) => CreateParts(specs, apply));
+
     // ------------------------------------------------------------------- sources ----
 
     private IEnumerable<DataRow> StreamPartRows(
