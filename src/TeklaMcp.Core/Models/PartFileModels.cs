@@ -19,6 +19,15 @@ public sealed class PartFileCreateRequest
 
     /// <summary>Continuation cursor from the previous page's NextCursor (a row offset).</summary>
     public string? Cursor { get; set; }
+
+    /// <summary>
+    /// Comma-separated part names (exact, case-insensitive). On the FIRST page only, the parts
+    /// carrying these names are deleted just before the file's parts are created.
+    /// </summary>
+    public string? ReplaceNames { get; set; }
+
+    /// <summary>Return every created GUID. Default false: the first 20 only.</summary>
+    public bool IncludeGuids { get; set; }
 }
 
 /// <summary>Outcome of one <c>tekla_create_parts_from_file</c> call (one page).</summary>
@@ -38,6 +47,18 @@ public sealed class PartFileCreateResult
 
     /// <summary>Fitting planes requested by the valid rows.</summary>
     public long FittingsRequested { get; set; }
+
+    /// <summary>Rows of kind "cut" in this page.</summary>
+    public long CutsRequested { get; set; }
+
+    /// <summary>Rows with a weldTo reference in this page.</summary>
+    public long AssemblyLinksRequested { get; set; }
+
+    /// <summary>Parts matched (preview) or deleted (apply) by replaceNames; null when not used.</summary>
+    public int? ReplacedCount { get; set; }
+
+    /// <summary>Created GUIDs left out of Write.CreatedGuids (includeGuids=false).</summary>
+    public int CreatedGuidsOmitted { get; set; }
 
     /// <summary>True when maxObjects stopped the page before the end of the file.</summary>
     public bool Truncated { get; set; }

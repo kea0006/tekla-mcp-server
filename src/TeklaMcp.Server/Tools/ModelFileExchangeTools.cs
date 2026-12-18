@@ -143,7 +143,7 @@ public static class ModelFileExchangeTools
             Cursor = cursor,
         }));
 
-    [McpServerTool(Name = "tekla_create_parts_from_file", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [McpServerTool(Name = "tekla_create_parts_from_file", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description(
         "Create many parts at once from a jsonl/csv file — the way to build hundreds or thousands of " +
         "members computed outside Tekla (purlins, battens, boards, bracing) without putting their " +
@@ -155,6 +155,14 @@ public static class ModelFileExchangeTools
         "MIDDLE/FRONT/BEHIND) and planeOffset/rotationOffset/depthOffset; fittings " +
         "'ox,oy,oz,xx,xy,xz,yx,yy,yz;...' (plane origin, axis X, axis Y — a fitting plane cut into " +
         "the part right after creation); uda:NAME for any user-defined attribute.\n" +
+        "LINKS: id labels a row; weldTo (GUID or id of an EARLIER row of the same page) adds the " +
+        "part to that part's assembly (shop joint); kind 'cut' with target (GUID or earlier id) " +
+        "cuts the target with a body given as a beam (sx..ez + profile) or a plate (points + " +
+        "profile such as PL20), removed after the cut. A page never ends just before a cut row; " +
+        "ids do not carry over between pages.\n" +
+        "REPLACE: replaceNames='VOLIGE,LITEAU' deletes, on the first page only, every part whose " +
+        "name is exactly one of these, right before creating — regenerate a family in one go. " +
+        "Preview reports replacedCount.\n" +
         "Example jsonl row: {\"kind\":\"beam\",\"sx\":0,\"sy\":0,\"sz\":3500,\"ex\":4000,\"ey\":0," +
         "\"ez\":3600,\"profile\":\"IPE160\",\"material\":\"S235JR\",\"name\":\"PANNE\",\"class\":\"6\"," +
         "\"plane\":\"MIDDLE\",\"rotation\":\"TOP\",\"depth\":\"BEHIND\",\"rotationOffset\":8.4}.\n" +
@@ -175,6 +183,10 @@ public static class ModelFileExchangeTools
         string? format = null,
         [Description("Cap the number of file rows processed in this call.")] int? maxObjects = null,
         [Description("Continuation cursor from the previous page's nextCursor.")] string? cursor = null,
+        [Description("Comma-separated exact part names to delete before creating (first page only), e.g. 'VOLIGE,LITEAU'.")]
+        string? replaceNames = null,
+        [Description("Return every created GUID. Default false: the first 20 (createdGuidsOmitted counts the rest).")]
+        bool includeGuids = false,
         [Description(ToolHelpers.ExpectedModelPathDescription)] string? expectedModelPath = null)
         => ToolHelpers.Write(model, expectedModelPath, () => model.CreatePartsFromFile(new PartFileCreateRequest
         {
@@ -183,6 +195,8 @@ public static class ModelFileExchangeTools
             Apply = apply,
             MaxObjects = maxObjects,
             Cursor = cursor,
+            ReplaceNames = replaceNames,
+            IncludeGuids = includeGuids,
         }));
 
     [McpServerTool(Name = "tekla_export_reference_objects_file", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]

@@ -71,6 +71,21 @@ public sealed class PartSpec
     /// </summary>
     [Description("Optional source part GUID whose Position is copied first.")]
     public string? MatchPositionGuid { get; set; }
+
+    /// <summary>Label of this row, so later rows of the same call can point at it (cutTarget, weldTo).</summary>
+    [Description("Optional label of this spec; later specs of the same call can name it in cutTarget or weldTo.")]
+    public string? RowId { get; set; }
+
+    /// <summary>
+    /// kind "cut" only: the part to cut — a GUID, or the RowId of an earlier spec of the same
+    /// call. The cut body is a beam (Start/End) or a plate (Contour); it is deleted after the cut.
+    /// </summary>
+    [Description("kind 'cut' only: GUID or earlier rowId of the part to cut. The cut body (beam Start/End or plate Contour) is removed after cutting.")]
+    public string? CutTarget { get; set; }
+
+    /// <summary>Add this part to the assembly of that part (shop joint): a GUID or an earlier RowId.</summary>
+    [Description("Optional GUID or earlier rowId: this part is added to that part's assembly as a secondary (shop joint).")]
+    public string? WeldTo { get; set; }
 }
 
 /// <summary>

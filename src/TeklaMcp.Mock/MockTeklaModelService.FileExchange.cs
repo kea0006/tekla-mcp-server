@@ -86,7 +86,25 @@ public sealed partial class MockTeklaModelService
             ResolveFilePolicy(),
             request ?? new PartFileCreateRequest(),
             BackendName,
-            (specs, apply) => CreateParts(specs, apply));
+            (specs, apply) => CreateParts(specs, apply),
+            DeletePartsByName);
+
+    /// <summary>Mock counterpart of the Tekla replace step: parts whose name matches exactly.</summary>
+    public WriteResult DeletePartsByName(IReadOnlyList<string> names, bool apply)
+    {
+        var wanted = new HashSet<string>(names ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var partTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Beam", "Column", "PolyBeam", "ContourPlate" };
+        var doomed = _objects.Where(o => partTypes.Contains(o.Type ?? "") && wanted.Contains((o.Name ?? "").Trim())).ToList();
+        var result = new WriteResult { Operation = "delete", Applied = apply, Backend = BackendName, PlannedCount = doomed.Count };
+        if (!apply) return result;
+        foreach (var o in doomed)
+        {
+            _objects.Remove(o);
+            _udasByGuid.Remove(o.Guid);
+            result.DeletedCount++;
+        }
+        return result;
+    }
 
     // ------------------------------------------------------------------- sources ----
 

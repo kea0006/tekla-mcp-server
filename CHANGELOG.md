@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tekla_create_parts_from_file`: row links — `id`, `weldTo` (add the part to another part's
+  assembly) and `kind: cut` + `target` (boolean cut by a beam or plate body, removed after the cut;
+  a page never ends just before a cut row); `replaceNames` deletes the parts with these exact names
+  on the first page, then creates; responses keep 20 created GUIDs and 5 preview rows unless
+  `includeGuids=true`. `cutCount` / `assemblyLinkCount` on write results.
 - `tekla_create_parts_from_file`: create hundreds or thousands of parts from a flat jsonl/csv
   file instead of a tool call or a script — beams, columns, plates and curved polybeams (arc
   midpoints in `points`), explicit position with offsets, fitting planes and `uda:NAME` columns.

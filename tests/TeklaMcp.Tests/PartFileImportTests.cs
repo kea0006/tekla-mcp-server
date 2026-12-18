@@ -146,4 +146,97 @@ public class PartFileImportTests : IDisposable
         Assert.Equal(0, result.RowsRead);
         Assert.False(string.IsNullOrEmpty(result.Message));
     }
+
+    private static string Named(string name, int i) =>
+        "{\"kind\":\"beam\",\"sx\":" + i + ",\"sy\":0,\"sz\":0,\"ex\":" + i + ",\"ey\":1000,\"ez\":0," +
+        "\"profile\":\"22*150\",\"name\":\"" + name + "\"}";
+
+    [Fact]
+    public void CutAndWeldToReferenceEarlierRows()
+    {
+        var path = Write("links.jsonl",
+            "{\"kind\":\"polybeam\",\"id\":\"R1\",\"points\":\"0,0,0;500,100,0,arc;1000,0,0\",\"profile\":\"UPN180\",\"name\":\"RIVE\"}",
+            "{\"kind\":\"polybeam\",\"weldTo\":\"R1\",\"points\":\"0,50,0;500,150,0,arc;1000,50,0\",\"profile\":\"PL80*8\"}",
+            "{\"kind\":\"cut\",\"target\":\"R1\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":400,\"ez\":0,\"profile\":\"HEA300\"}",
+            "{\"kind\":\"cut\",\"target\":\"R1\",\"points\":\"0,0,0;10,0,0;10,10,0\",\"profile\":\"PL20\"}");
+        var preview = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path });
+        Assert.Equal(0, preview.InvalidRows);
+        Assert.Equal(2, preview.CutsRequested);
+        Assert.Equal(1, preview.AssemblyLinksRequested);
+        Assert.Equal(2, preview.Write.PlannedCount);
+
+        var applied = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, Apply = true });
+        Assert.Equal(2, applied.Write.CreatedCount);
+        Assert.Equal(2, applied.Write.CutCount);
+        Assert.Equal(1, applied.Write.AssemblyLinkCount);
+        Assert.Empty(applied.Write.Errors);
+    }
+
+    [Fact]
+    public void UnknownOrForwardReferenceIsAnInvalidRow()
+    {
+        var path = Write("badref.jsonl",
+            "{\"kind\":\"cut\",\"target\":\"R9\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":400,\"ez\":0,\"profile\":\"HEA300\"}",
+            "{\"kind\":\"beam\",\"id\":\"R9\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":400,\"ez\":0,\"profile\":\"HEA300\"}",
+            "{\"kind\":\"beam\",\"id\":\"R9\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":400,\"ez\":0,\"profile\":\"HEA300\"}");
+        var result = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, Apply = true });
+        Assert.Equal(2, result.InvalidRows);
+        Assert.Equal(0, result.Write.CreatedCount);
+        Assert.Contains("earlier row", result.Message);
+        Assert.Contains("Duplicate id", result.Message);
+    }
+
+    [Fact]
+    public void PageNeverEndsBeforeACutRow()
+    {
+        var path = Write("page.jsonl",
+            "{\"kind\":\"beam\",\"id\":\"A\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":400,\"ez\":0,\"profile\":\"HEA300\"}",
+            "{\"kind\":\"cut\",\"target\":\"A\",\"sx\":0,\"sy\":0,\"sz\":0,\"ex\":0,\"ey\":100,\"ez\":0,\"profile\":\"D50\"}",
+            "{\"kind\":\"cut\",\"target\":\"A\",\"sx\":0,\"sy\":200,\"sz\":0,\"ex\":0,\"ey\":300,\"ez\":0,\"profile\":\"D50\"}",
+            Named("X", 1));
+        var first = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, Apply = true, MaxObjects = 1 });
+        Assert.Equal(3, first.RowsRead);
+        Assert.True(first.Truncated);
+        Assert.Equal("3", first.NextCursor);
+        Assert.Equal(2, first.Write.CutCount);
+    }
+
+    [Fact]
+    public void ReplaceNamesDeletesExactNamesOnTheFirstPageOnly()
+    {
+        var seed = Write("seed.jsonl", Named("VOLIGE", 1), Named("VOLIGE", 2), Named("VOLIGE RIVE", 3));
+        _model.CreatePartsFromFile(new PartFileCreateRequest { Path = seed, Apply = true });
+
+        var path = Write("new.jsonl", Named("VOLIGE", 10), Named("VOLIGE", 11), Named("VOLIGE", 12));
+        var preview = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, ReplaceNames = "volige" });
+        Assert.Equal(2, preview.ReplacedCount);
+
+        var first = _model.CreatePartsFromFile(new PartFileCreateRequest
+        {
+            Path = path, Apply = true, ReplaceNames = "VOLIGE", MaxObjects = 2,
+        });
+        Assert.Equal(2, first.ReplacedCount);
+        Assert.Equal(2, first.Write.DeletedCount);
+        var second = _model.CreatePartsFromFile(new PartFileCreateRequest
+        {
+            Path = path, Apply = true, ReplaceNames = "VOLIGE", MaxObjects = 2, Cursor = first.NextCursor,
+        });
+        Assert.Null(second.ReplacedCount);
+        Assert.Equal(3, _model.DeletePartsByName(new[] { "VOLIGE" }, apply: false).PlannedCount);
+        Assert.Equal(1, _model.DeletePartsByName(new[] { "VOLIGE RIVE" }, apply: false).PlannedCount);
+    }
+
+    [Fact]
+    public void CreatedGuidsAreCappedUnlessAsked()
+    {
+        var path = Write("many.jsonl", Enumerable.Range(0, 25).Select(i => Named("N", i)).ToArray());
+        var capped = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, Apply = true });
+        Assert.Equal(25, capped.Write.CreatedCount);
+        Assert.Equal(20, capped.Write.CreatedGuids.Count);
+        Assert.Equal(5, capped.CreatedGuidsOmitted);
+        Assert.True(capped.Write.Preview.Count <= 5);
+
+        var full = _model.CreatePartsFromFile(new PartFileCreateRequest { Path = path, Apply = true, IncludeGuids = true });
+        Assert.Equal(25, full.Write.CreatedGuids.Count);
+    }
 }

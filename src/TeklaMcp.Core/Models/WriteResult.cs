@@ -68,6 +68,12 @@ public sealed class WriteResult
     /// <summary>Connection/component preview for component write operations (capped).</summary>
     public List<ComponentInfo> ComponentPreview { get; set; } = new List<ComponentInfo>();
 
+    /// <summary>Boolean cuts made (create with kind 'cut'); null when none were asked.</summary>
+    public int? CutCount { get; set; }
+
+    /// <summary>Parts added to another part's assembly (weldTo); null when none were asked.</summary>
+    public int? AssemblyLinkCount { get; set; }
+
     /// <summary>Per-item errors, if any.</summary>
     public List<string> Errors { get; set; } = new List<string>();
 

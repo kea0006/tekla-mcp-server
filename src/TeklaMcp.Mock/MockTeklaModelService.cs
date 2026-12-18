@@ -716,8 +716,27 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
         var result = new WriteResult { Operation = "create", Applied = apply, Backend = BackendName };
         if (specs == null || specs.Count == 0) { result.Message = "No specs provided."; return result; }
 
+        var rowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var spec in specs)
         {
+            if (string.Equals((spec.Kind ?? "").Trim(), "cut", StringComparison.OrdinalIgnoreCase))
+            {
+                result.CutCount = (result.CutCount ?? 0);
+                var target = (spec.CutTarget ?? "").Trim();
+                if (!rowIds.Contains(target) && GetObjectByGuid(target) is null)
+                    result.Errors.Add("Cut target not found: " + spec.CutTarget);
+                else if (apply) result.CutCount++;
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(spec.WeldTo))
+            {
+                result.AssemblyLinkCount = (result.AssemblyLinkCount ?? 0);
+                var main = spec.WeldTo!.Trim();
+                if (!rowIds.Contains(main) && GetObjectByGuid(main) is null)
+                    result.Errors.Add("weldTo part not found: " + spec.WeldTo);
+                else if (apply) result.AssemblyLinkCount++;
+            }
+            if (!string.IsNullOrWhiteSpace(spec.RowId)) rowIds.Add(spec.RowId!.Trim());
             var guid = apply ? Guid.NewGuid().ToString() : "(preview)";
             var info = MakeInfoFromSpec(spec, guid, apply ? _nextId++ : 0);
             result.PlannedCount++;

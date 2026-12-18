@@ -1142,10 +1142,16 @@ public sealed partial class TeklaModelService : ITeklaModelService
         var progress = new WriteProgress();
         if (specs == null || specs.Count == 0) { result.Message = "No specs provided."; return Stamp(result, progress); }
 
+        var cutsAsked = specs.Count(IsCutSpec);
+        var linksAsked = specs.Count(sp => !IsCutSpec(sp) && !string.IsNullOrWhiteSpace(sp.WeldTo));
+        if (cutsAsked > 0) result.CutCount = 0;
+        if (linksAsked > 0) result.AssemblyLinkCount = 0;
+
         if (!apply)
         {
             foreach (var spec in specs)
             {
+                if (IsCutSpec(spec)) continue;
                 result.PlannedCount++;
                 if (result.Preview.Count < 20) result.Preview.Add(PreviewInfo(spec));
             }
@@ -1158,10 +1164,25 @@ public sealed partial class TeklaModelService : ITeklaModelService
             var wph = model.GetWorkPlaneHandler();
             var previous = wph.GetCurrentTransformationPlane();
             wph.SetCurrentTransformationPlane(new TSM.TransformationPlane()); // global
+            var byRowId = new Dictionary<string, TSM.Part>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 foreach (var spec in specs)
                 {
+                    if (IsCutSpec(spec))
+                    {
+                        try
+                        {
+                            progress.BeginWrite();
+                            if (MakeCut(model, spec, byRowId, result.Errors)) result.CutCount++;
+                        }
+                        catch (Exception exCut)
+                        {
+                            progress.ItemFailed(exCut);
+                            result.Errors.Add("Cut on " + spec.CutTarget + ": " + ErrorText.Flatten(exCut));
+                        }
+                        continue;
+                    }
                     result.PlannedCount++;
                     try
                     {
@@ -1173,6 +1194,13 @@ public sealed partial class TeklaModelService : ITeklaModelService
                         result.CreatedCount++;
                         created.SetUserProperty("MCP_ORIGIN", "mcp:create");
                         ApplyCreateExtras(created, spec, result.Errors);
+                        if (created is TSM.Part createdPart)
+                        {
+                            if (!string.IsNullOrWhiteSpace(spec.RowId)) byRowId[spec.RowId!.Trim()] = createdPart;
+                            if (!string.IsNullOrWhiteSpace(spec.WeldTo) &&
+                                JoinAssembly(model, createdPart, spec.WeldTo!, byRowId, result.Errors))
+                                result.AssemblyLinkCount++;
+                        }
                         var info = Map(created);
                         if (info != null)
                         {
@@ -2074,6 +2102,106 @@ public sealed partial class TeklaModelService : ITeklaModelService
             }
             ApplyUdaUpdates(created, spec.Udas, out _);
         }
+    }
+
+    private static bool IsCutSpec(PartSpec spec) =>
+        string.Equals((spec.Kind ?? "").Trim(), "cut", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A part named by GUID, or by the rowId of a part created earlier in this call.</summary>
+    private static TSM.Part? ResolvePartRef(TSM.Model model, string reference, IDictionary<string, TSM.Part> byRowId)
+    {
+        var key = (reference ?? "").Trim();
+        if (byRowId.TryGetValue(key, out var known)) return known;
+        if (!Guid.TryParse(key, out var guid)) return null;
+        return model.SelectModelObject(new TS.Identifier(guid)) as TSM.Part;
+    }
+
+    /// <summary>
+    /// Boolean cut: the cut body (beam from Start/End, or contour plate) is inserted with the
+    /// operative class, the BooleanPart is attached to the target, then the body is deleted —
+    /// the pattern used live on Tekla 2026 (RIVE/HEA cuts, 91266).
+    /// </summary>
+    private static bool MakeCut(TSM.Model model, PartSpec spec, IDictionary<string, TSM.Part> byRowId, List<string> errors)
+    {
+        var target = ResolvePartRef(model, spec.CutTarget ?? "", byRowId);
+        if (target is null) { errors.Add("Cut target not found: " + spec.CutTarget); return false; }
+
+        TSM.Part body;
+        if (spec.Start != null && spec.End != null)
+        {
+            body = new TSM.Beam(ToPoint(spec.Start), ToPoint(spec.End));
+        }
+        else
+        {
+            var plate = new TSM.ContourPlate();
+            foreach (var p in spec.Contour) plate.AddContourPoint(new TSM.ContourPoint(ToPoint(p), null));
+            body = plate;
+        }
+        body.Profile.ProfileString = spec.Profile;
+        body.Class = TSM.BooleanPart.BooleanOperativeClassName;
+        if (spec.Position != null) ApplyMatchedAndExplicitPosition(model, body, null, spec.Position);
+        if (!body.Insert()) { errors.Add("Cut body refused for target " + spec.CutTarget); return false; }
+
+        var cut = new TSM.BooleanPart { Father = target, Type = TSM.BooleanPart.BooleanTypeEnum.BOOLEAN_CUT };
+        cut.SetOperativePart(body);
+        var ok = cut.Insert();
+        if (!ok) errors.Add("Cut refused on " + ModelGuid(target));
+        if (!body.Delete()) errors.Add("Cut body left in the model (delete failed) on " + ModelGuid(target));
+        return ok;
+    }
+
+    /// <summary>Add <paramref name="part"/> to the assembly of the referenced part (shop joint).</summary>
+    private static bool JoinAssembly(TSM.Model model, TSM.Part part, string reference, IDictionary<string, TSM.Part> byRowId, List<string> errors)
+    {
+        var main = ResolvePartRef(model, reference, byRowId);
+        if (main is null) { errors.Add("weldTo part not found: " + reference + " (for " + ModelGuid(part) + ")"); return false; }
+        var assembly = main.GetAssembly();
+        if (assembly is null || !assembly.Add(part) || !assembly.Modify())
+        {
+            errors.Add("Could not add " + ModelGuid(part) + " to the assembly of " + ModelGuid(main) + ".");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>Parts (beams, polybeams, plates…) whose name is one of <paramref name="names"/>, exact, case-insensitive.</summary>
+    public WriteResult DeletePartsByName(IReadOnlyList<string> names, bool apply)
+    {
+        var result = new WriteResult { Operation = "delete", Applied = apply, Backend = BackendName };
+        var progress = new WriteProgress();
+        var wanted = new HashSet<string>(names ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var model = GetConnectedModel();
+            var doomed = new List<TSM.Part>();
+            foreach (var mo in EnumerateParts(model))
+                if (mo is TSM.Part p && wanted.Contains((p.Name ?? "").Trim())) doomed.Add(p);
+            result.PlannedCount = doomed.Count;
+            if (!apply || doomed.Count == 0) return Stamp(result, progress);
+
+            foreach (var p in doomed)
+            {
+                try
+                {
+                    progress.BeginWrite();
+                    if (p.Delete()) result.DeletedCount++;
+                    else result.Errors.Add("Tekla refused to delete " + ModelGuid(p) + ".");
+                }
+                catch (Exception exItem)
+                {
+                    progress.ItemFailed(exItem);
+                    result.Errors.Add(ErrorText.Flatten(exItem));
+                }
+            }
+            model.CommitChanges();
+            progress.Complete();
+        }
+        catch (Exception ex)
+        {
+            progress.Fail(ex);
+            result.Message = ErrorText.Flatten(ex);
+        }
+        return Stamp(result, progress);
     }
 
     /// <summary>Build a believable preview DTO from a spec WITHOUT touching Tekla.</summary>

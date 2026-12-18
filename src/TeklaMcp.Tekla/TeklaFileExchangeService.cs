@@ -131,7 +131,7 @@ public sealed partial class TeklaModelService
         }
 
         var policy = FilePathPolicy.FromEnvironment(TryGetModelFolder(model));
-        return PartFileImportRunner.Run(policy, request, BackendName, CreateParts);
+        return PartFileImportRunner.Run(policy, request, BackendName, CreateParts, DeletePartsByName);
     }
 
     // ------------------------------------------------------------------- sources ----

@@ -13,8 +13,13 @@ namespace TeklaMcp.Core.FileExchange;
 /// scalar so the existing hand-rolled reader handles it and the same file works as CSV.
 ///
 /// Columns (case-insensitive; unknown columns are an error so a typo never passes silently):
-///   kind               beam | column | plate | polybeam (required)
-///   sx sy sz ex ey ez  start/end point, mm (beam, column)
+///   kind               beam | column | plate | polybeam | cut (required)
+///   id                 optional row label, unique in the file; later rows name it in target/weldTo
+///   target             kind cut: GUID or id of an earlier row — the part to cut. The cut body is
+///                      a beam (sx..ez + profile) or a plate (points + profile, e.g. PL20); it is
+///                      removed after the cut. A page never ends just before a cut row.
+///   weldTo             GUID or id of an earlier row: the part joins that part's assembly (shop)
+///   sx sy sz ex ey ez  start/end point, mm (beam, column, cut)
 ///   points             "x,y,z;x,y,z,arc;..." contour (plate, polybeam); a 4th field "arc"
 ///                      marks a polybeam point as an arc midpoint
 ///   profile material name class
@@ -28,11 +33,12 @@ public static class PartFileRowParser
     {
         "sx", "sy", "sz", "ex", "ey", "ez", "points", "profile", "material", "name", "class",
         "plane", "planeOffset", "rotation", "rotationOffset", "depth", "depthOffset", "fittings",
+        "id", "target", "weldTo",
     };
 
     private static readonly HashSet<string> Kinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "beam", "column", "plate", "polybeam",
+        "beam", "column", "plate", "polybeam", "cut",
     };
 
     /// <summary>Column holding the part kind — doubles as the reader's key column.</summary>
@@ -48,7 +54,7 @@ public static class PartFileRowParser
         var kind = (row.Guid ?? "").Trim().ToLowerInvariant();
         if (!Kinds.Contains(kind))
         {
-            error = $"Unknown kind '{row.Guid}'. Use beam, column, plate or polybeam.";
+            error = $"Unknown kind '{row.Guid}'. Use beam, column, plate, polybeam or cut.";
             return false;
         }
         spec.Kind = kind;
@@ -76,8 +82,20 @@ public static class PartFileRowParser
         spec.Name = Get("name");
         spec.Class = Get("class");
         if (spec.Profile.Length == 0) { error = "Missing profile."; return false; }
+        if (Get("id").Length > 0) spec.RowId = Get("id");
+        if (Get("weldTo").Length > 0) spec.WeldTo = Get("weldTo");
+        if (kind == "cut")
+        {
+            if (Get("target").Length == 0) { error = "A cut needs 'target' (GUID or id of the part to cut)."; return false; }
+            spec.CutTarget = Get("target");
+            if (spec.WeldTo != null) { error = "A cut has no 'weldTo'."; return false; }
+            if (Get("fittings").Length > 0) { error = "A cut has no 'fittings'."; return false; }
+        }
+        else if (Get("target").Length > 0) { error = "'target' is only for kind cut."; return false; }
 
-        if (kind == "beam" || kind == "column")
+        var lineShape = kind == "beam" || kind == "column" ||
+                        (kind == "cut" && Get("points").Length == 0);
+        if (lineShape)
         {
             var c = new double[6];
             var names = new[] { "sx", "sy", "sz", "ex", "ey", "ez" };
@@ -97,8 +115,8 @@ public static class PartFileRowParser
         {
             if (!TryParsePoints(Get("points"), kind == "polybeam", spec.Contour, spec.ArcPointIndices, out error))
                 return false;
-            var min = kind == "plate" ? 3 : 2;
-            if (spec.Contour.Count < min) { error = $"A {kind} needs at least {min} points."; return false; }
+            var min = kind == "polybeam" ? 2 : 3;
+            if (spec.Contour.Count < min) { error = $"A {(kind == "cut" ? "plate cut" : kind)} needs at least {min} points."; return false; }
             foreach (var i in spec.ArcPointIndices)
             {
                 if (i == 0 || i == spec.Contour.Count - 1)
@@ -197,13 +215,31 @@ public static class PartFileRowParser
 public static class PartFileImportRunner
 {
     private const int MessageLimit = 10;
+    private const int GuidLimit = 20;
+    private const int PreviewLimit = 5;
+
+    /// <summary>target/weldTo must be a GUID or the id of an earlier row of the same page.</summary>
+    private static bool CheckReferences(PartSpec spec, HashSet<string> ids, out string error)
+    {
+        error = "";
+        if (spec.RowId != null && ids.Contains(spec.RowId)) { error = $"Duplicate id '{spec.RowId}'."; return false; }
+        foreach (var (column, value) in new[] { ("target", spec.CutTarget), ("weldTo", spec.WeldTo) })
+        {
+            if (value == null || Guid.TryParse(value, out _) || ids.Contains(value)) continue;
+            error = $"'{column}' = '{value}' is neither a GUID nor the id of an earlier row of this page " +
+                    "(ids do not carry over between pages: raise maxObjects or use the GUID).";
+            return false;
+        }
+        return true;
+    }
 
     /// <summary>Never throws — failures land in <see cref="PartFileCreateResult.Message"/>.</summary>
     public static PartFileCreateResult Run(
         FilePathPolicy policy,
         PartFileCreateRequest request,
         string backendName,
-        Func<IReadOnlyList<PartSpec>, bool, WriteResult> create)
+        Func<IReadOnlyList<PartSpec>, bool, WriteResult> create,
+        Func<IReadOnlyList<string>, bool, WriteResult>? deletePartsByName = null)
     {
         request = request ?? new PartFileCreateRequest();
         var result = new PartFileCreateResult();
@@ -235,19 +271,26 @@ public static class PartFileImportRunner
             var reader = new DataFileReader(format, PartFileRowParser.KindColumn);
             using (var file = new StreamReader(fullPath, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
             {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var row in reader.Read(file))
                 {
                     if (row.RecordIndex < skip) continue;
-                    if (request.MaxObjects is int cap && cap > 0 && result.RowsRead >= cap)
+                    // A cut row always travels with the page holding its target: never break before one.
+                    var isCut = string.Equals((row.Guid ?? "").Trim(), "cut", StringComparison.OrdinalIgnoreCase);
+                    if (request.MaxObjects is int cap && cap > 0 && result.RowsRead >= cap && !isCut)
                     {
                         result.Truncated = true;
                         break;
                     }
                     result.RowsRead++;
-                    if (PartFileRowParser.TryParse(row, out var spec, out var error))
+                    if (PartFileRowParser.TryParse(row, out var spec, out var error) &&
+                        CheckReferences(spec, ids, out error))
                     {
                         result.ValidRows++;
                         result.FittingsRequested += spec.Fittings.Count;
+                        if (spec.CutTarget != null) result.CutsRequested++;
+                        if (spec.WeldTo != null) result.AssemblyLinksRequested++;
+                        if (spec.RowId != null) ids.Add(spec.RowId);
                         specs.Add(spec);
                     }
                     else
@@ -275,10 +318,52 @@ public static class PartFileImportRunner
             return result;
         }
 
+        var names = (request.ReplaceNames ?? "")
+            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(n => n.Trim()).Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (names.Count > 0 && skip > 0)
+        {
+            result.Message = Aggregation.Append(result.Message,
+                "replaceNames runs on the first page only — ignored on this page.");
+        }
+        else if (names.Count > 0 && specs.Count > 0)
+        {
+            if (deletePartsByName == null)
+            {
+                result.Message = Aggregation.Append(result.Message, "replaceNames is not supported by this backend.");
+                result.Seconds = Math.Round(stopwatch.Elapsed.TotalSeconds, 1);
+                return result;
+            }
+            var removed = deletePartsByName(names, request.Apply);
+            result.ReplacedCount = request.Apply ? removed.DeletedCount : removed.PlannedCount;
+            foreach (var e in removed.Errors.Take(MessageLimit))
+                result.Message = Aggregation.Append(result.Message, "replace: " + e);
+            if (request.Apply && (removed.Errors.Count > 0 || removed.DeletedCount != removed.PlannedCount ||
+                                  !string.IsNullOrEmpty(removed.Message)))
+            {
+                result.Write.Outcome = removed.DeletedCount > 0 ? WriteOutcome.Partial : WriteOutcome.NotWritten;
+                result.Write.DeletedCount = removed.DeletedCount;
+                result.Message = Aggregation.Append(result.Message,
+                    $"replace stopped: {removed.DeletedCount} of {removed.PlannedCount} old part(s) deleted, " +
+                    "NOTHING was created. " + (removed.Message ?? ""));
+                result.Seconds = Math.Round(stopwatch.Elapsed.TotalSeconds, 1);
+                return result;
+            }
+        }
+
         if (specs.Count > 0)
         {
             var write = create(specs, request.Apply);
             write.Operation = "create_from_file";
+            if (result.ReplacedCount is int gone && request.Apply) write.DeletedCount = gone;
+            if (!request.IncludeGuids && write.CreatedGuids.Count > GuidLimit)
+            {
+                result.CreatedGuidsOmitted = write.CreatedGuids.Count - GuidLimit;
+                write.CreatedGuids = write.CreatedGuids.Take(GuidLimit).ToList();
+            }
+            if (write.Preview.Count > PreviewLimit)
+                write.Preview = write.Preview.Take(PreviewLimit).ToList();
             result.Write = write;
         }
 
