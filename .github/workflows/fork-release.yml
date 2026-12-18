@@ -1,0 +1,39 @@
+name: Fork release (Tekla 2026)
+
+on:
+  push:
+    branches: [fork-release]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      VERSION: 0.9.1-kea.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Unit tests
+        run: dotnet test tests/TeklaMcp.Tests -c Release
+      - name: Build Tekla 2026
+        shell: pwsh
+        run: dotnet build TeklaMcp.sln -c Release -p:TeklaVersion=2026.0.3 -p:Version=$env:VERSION
+      - name: Pack
+        shell: pwsh
+        run: |
+          $source = "src/TeklaMcp.Server/bin/Release/net48"
+          if (-not (Test-Path "$source/TeklaMcp.Server.exe")) { throw "exe missing" }
+          Compress-Archive -Path "$source/*" -DestinationPath "TeklaMcp.Server-v$env:VERSION-tekla2026.zip" -Force
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ env.VERSION }}
+          prerelease: true
+          body_path: docs/releases/v${{ env.VERSION }}.md
+          files: TeklaMcp.Server-v${{ env.VERSION }}-tekla2026.zip
+          fail_on_unmatched_files: true
