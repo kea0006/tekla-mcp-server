@@ -223,6 +223,12 @@ public sealed class ViewCaptureResult
     /// <summary>How many tries it took for the zoom/rotation to show in the view (0 = none asked).</summary>
     public int CameraApplyAttempts { get; set; }
 
+    /// <summary>Zoom (mm/px) that frames the requested box in the captured window, when a box was zoomed to.</summary>
+    public double? ExpectedZoomFactor { get; set; }
+
+    /// <summary>Zoom Tekla actually ended at after framing.</summary>
+    public double? ObtainedZoomFactor { get; set; }
+
     public string? Message { get; set; }
     public List<string> Warnings { get; set; } = new List<string>();
 

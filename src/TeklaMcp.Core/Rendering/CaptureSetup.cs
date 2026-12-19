@@ -236,6 +236,58 @@ public static class CaptureSetup
     }
 
     /// <summary>
+    /// The orthogonal zoom (mm per pixel, as Tekla's ZoomFactor behaves live) at which
+    /// <paramref name="box"/> just fits a <paramref name="widthPx"/> × <paramref name="heightPx"/>
+    /// window seen along <paramref name="direction"/> with <paramref name="up"/>. Null when it
+    /// cannot be computed. Tekla adds its own margin, so compare with a tolerance.
+    /// </summary>
+    public static double? ExpectedZoom(Box3D box, Point3D direction, Point3D up, int widthPx, int heightPx)
+    {
+        if (box == null || widthPx <= 0 || heightPx <= 0) return null;
+        var d = Normalize(direction);
+        if (d == null) return null;
+        // right = d × up, then re-orthogonalized up = right × d
+        var right = Normalize(Cross(d, up));
+        if (right == null) return null;
+        var trueUp = Cross(right, d);
+        double minU = double.MaxValue, maxU = double.MinValue, minV = double.MaxValue, maxV = double.MinValue;
+        foreach (var x in new[] { box.Min.X, box.Max.X })
+        foreach (var y in new[] { box.Min.Y, box.Max.Y })
+        foreach (var z in new[] { box.Min.Z, box.Max.Z })
+        {
+            var u = x * right.X + y * right.Y + z * right.Z;
+            var v = x * trueUp.X + y * trueUp.Y + z * trueUp.Z;
+            minU = Math.Min(minU, u); maxU = Math.Max(maxU, u);
+            minV = Math.Min(minV, v); maxV = Math.Max(maxV, v);
+        }
+        var zoom = Math.Max((maxU - minU) / widthPx, (maxV - minV) / heightPx);
+        return zoom > 0 ? zoom : (double?)null;
+    }
+
+    /// <summary>
+    /// A warning when the zoom Tekla ended at is far (more than 1.6× either way) from the zoom that
+    /// frames the box; null when it is close or cannot be judged.
+    /// </summary>
+    public static string? ZoomMismatch(double? expected, double? obtained)
+    {
+        if (expected == null || obtained == null || expected <= 0 || obtained <= 0) return null;
+        var ratio = obtained.Value / expected.Value;
+        if (ratio <= 1.6 && ratio >= 1 / 1.6) return null;
+        return "The zoom Tekla ended at (" + Math.Round(obtained.Value, 1) + ") differs from the zoom that frames the box (about " +
+               Math.Round(expected.Value, 1) + "): the picture is " + (ratio > 1 ? "zoomed out" : "zoomed in") +
+               " " + Math.Round(ratio > 1 ? ratio : 1 / ratio, 1) + "× compared with the box. Known on temporary views (kea.7).";
+    }
+
+    private static Point3D? Normalize(Point3D v)
+    {
+        var l = Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
+        return l < 1e-9 ? null : new Point3D(v.X / l, v.Y / l, v.Z / l);
+    }
+
+    private static Point3D Cross(Point3D a, Point3D b) =>
+        new Point3D(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
+    /// <summary>
     /// Every camera difference, including a move along the line of sight that
     /// <see cref="CompareCamera"/> keeps as a note: what a restore keeps retrying for.
     /// </summary>

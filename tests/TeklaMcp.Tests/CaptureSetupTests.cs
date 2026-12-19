@@ -271,4 +271,19 @@ public class CaptureSetupTests
         Assert.True(whole.Captured && framed.Captured, framed.Message);
         Assert.NotEqual(whole.Image!.Bytes, framed.Image!.Bytes);
     }
+
+    [Fact]
+    public void Expected_zoom_fits_the_box_in_the_window_and_flags_kamels_temporary_view_case()
+    {
+        // 25 m x 10 m box seen from above in a 1000 x 500 px window: 25 mm/px (width) vs 20 mm/px (height).
+        var box = new Box3D(new Point3D(0, 0, 0), new Point3D(25000, 10000, 3000));
+        var zoom = CaptureSetup.ExpectedZoom(box, new Point3D(0, 0, -1), new Point3D(0, 1, 0), 1000, 500);
+        Assert.NotNull(zoom);
+        Assert.Equal(25, zoom!.Value, 3);
+        Assert.Null(CaptureSetup.ZoomMismatch(12.6, 14.0));
+        var warning = CaptureSetup.ZoomMismatch(12.6, 27.8);
+        Assert.NotNull(warning);
+        Assert.Contains("zoomed out", warning);
+        Assert.Null(CaptureSetup.ExpectedZoom(box, new Point3D(0, 0, 0), new Point3D(0, 1, 0), 1000, 500));
+    }
 }

@@ -351,6 +351,15 @@ public sealed partial class TeklaModelService
                 if (!framing.Reached)
                     result.Warnings.Add("The camera did not change after " + framing.Attempts + " tries of zoom/rotation: " +
                                         "the view may already have been framed that way, or Tekla ignored the change.");
+                if (zoomBox != null && framing.Last != null && !framing.Last.Perspective)
+                {
+                    var area = TeklaWindowCapture.ClientArea(viewWindow.Surface);
+                    result.ExpectedZoomFactor = CaptureSetup.ExpectedZoom(zoomBox, framing.Last.Direction, framing.Last.Up, area.Width, area.Height);
+                    if (result.ExpectedZoomFactor != null) result.ExpectedZoomFactor = Math.Round(result.ExpectedZoomFactor.Value, 2);
+                    result.ObtainedZoomFactor = framing.Last.ZoomFactor;
+                    var mismatch = CaptureSetup.ZoomMismatch(result.ExpectedZoomFactor, result.ObtainedZoomFactor);
+                    if (mismatch != null) result.Warnings.Add(mismatch);
+                }
             }
 
             if (targets.Count > 0 && request.Highlight && request.GhostOthers)
