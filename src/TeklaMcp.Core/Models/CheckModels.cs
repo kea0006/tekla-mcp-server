@@ -1,10 +1,12 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace TeklaMcp.Core.Models;
 
 /// <summary>
 /// Which parts a check reads. Name is matched EXACTLY (case-insensitive) unless it holds '*'
-/// wildcards ("NOUE*"); Class is exact, Profile a substring — as in the other filter tools.
+/// wildcards ("NOUE*"); several names are separated by commas ("NOUE CENTRALE,RIVE"). Class is
+/// exact, Profile a substring — as in the other filter tools.
 /// </summary>
 public sealed class PartFilter
 {
@@ -18,11 +20,21 @@ public sealed class PartFilter
         string.IsNullOrWhiteSpace(Name) && string.IsNullOrWhiteSpace(Class) &&
         string.IsNullOrWhiteSpace(Profile) && Guids.Count == 0 && !UseSelection;
 
-    /// <summary>Exact (case-insensitive) or '*' wildcard match.</summary>
-    public static bool NameMatches(string? pattern, string? name)
+    /// <summary>The comma-separated name patterns, trimmed; empty when there is no name filter.</summary>
+    public static List<string> SplitNames(string? names) =>
+        (names ?? "").Split(',').Select(n => n.Trim()).Where(n => n.Length > 0)
+            .Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Any of the comma-separated patterns matches: exact (case-insensitive) or '*' wildcard.</summary>
+    public static bool NameMatches(string? patterns, string? name)
     {
-        if (string.IsNullOrWhiteSpace(pattern)) return true;
-        var p = pattern!.Trim().ToUpperInvariant();
+        var list = SplitNames(patterns);
+        return list.Count == 0 || list.Any(p => PatternMatches(p, name));
+    }
+
+    private static bool PatternMatches(string pattern, string? name)
+    {
+        var p = pattern.Trim().ToUpperInvariant();
         var n = (name ?? "").Trim().ToUpperInvariant();
         if (p.IndexOf('*') < 0) return p == n;
         var parts = p.Split('*');
@@ -46,11 +58,10 @@ public sealed class PartFilter
         return true;
     }
 
-    /// <summary>The longest literal piece of the name pattern — a cheap backend pre-filter.</summary>
-    public string? NameFragment() =>
-        string.IsNullOrWhiteSpace(Name) ? null
-            : System.Linq.Enumerable.OrderByDescending(Name!.Trim().Split('*'), s => s.Length)
-                .FirstOrDefault(s => s.Length > 0);
+    /// <summary>The longest literal piece of one name pattern — a cheap backend pre-filter.</summary>
+    public static string? NameFragment(string? pattern) =>
+        string.IsNullOrWhiteSpace(pattern) ? null
+            : pattern!.Trim().Split('*').OrderByDescending(s => s.Length).FirstOrDefault(s => s.Length > 0);
 
     public override string ToString()
     {
@@ -82,6 +93,12 @@ public sealed class MemberEndCheckRequest
     /// <summary>Also look for members passing through a support or a neighbouring member.</summary>
     public bool CheckCrossings { get; set; } = true;
 
+    /// <summary>
+    /// Level of the member's top against the support's top, for ends meeting a support side:
+    /// "above" (default: only a member top rising above the support top), "both", "off".
+    /// </summary>
+    public string LevelCheck { get; set; } = "above";
+
     /// <summary>Cap on members and on supports read (each is one GetSolid()).</summary>
     public int MaxParts { get; set; } = 300;
 
@@ -92,10 +109,10 @@ public sealed class MemberEndCheckRequest
 /// <summary>One defect found at a member end, or between a member and another part.</summary>
 public sealed class MemberEndDefect
 {
-    /// <summary>high (≥ 20 mm), medium (≥ 5 mm), low.</summary>
+    /// <summary>high (≥ 20 mm), medium (≥ 5 mm), low; info = a remark, not a fault (open_flank).</summary>
     public string Severity { get; set; } = "";
 
-    /// <summary>gap | overlap | void | not_plumb | crosses | no_support | no_end_face.</summary>
+    /// <summary>gap | overlap | void | level | not_plumb | open_flank | crosses | no_support | no_end_face.</summary>
     public string Kind { get; set; } = "";
 
     /// <summary>The size of the defect in mm (gap, overlap depth, overhang, out-of-plumb, penetration, distance).</summary>
@@ -106,6 +123,9 @@ public sealed class MemberEndDefect
 
     /// <summary>not_plumb: angle between the end face and the support face, degrees.</summary>
     public double? Degrees { get; set; }
+
+    /// <summary>level: member top minus support top, mm — positive above, negative below.</summary>
+    public double? LevelMm { get; set; }
 
     /// <summary>crosses: overlapping volume, cm³ (estimate).</summary>
     public double? VolumeCm3 { get; set; }
@@ -143,6 +163,12 @@ public sealed class MemberEndReport
     public double? OverhangMm { get; set; }
     public double? VoidPercent { get; set; }
     public double? OutOfPlumbMm { get; set; }
+
+    /// <summary>Member top minus support top, mm (ends meeting a support side).</summary>
+    public double? LevelMm { get; set; }
+
+    /// <summary>The end meets the support's profile envelope with no steel right behind (open flank of an H/U).</summary>
+    public bool OpenFlank { get; set; }
     public double? AngleDegrees { get; set; }
     public bool Ok { get; set; }
 }

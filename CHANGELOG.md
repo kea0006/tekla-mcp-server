@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (0.9.1-kea.4) — `tekla_check_member_ends` after the first live run on Tekla 2026
+
+- The support counts with its profile outline (envelope): an end against the flange tips of an H is no
+  longer "void 50 %". It is reported separately as `open_flank`, severity `info` (plan a connection to
+  the web), and does not make the end fail. Gap is measured to the outline, overlap into the steel.
+- New defect `level`: top of the member end against the top of the support, when the end meets a
+  support side (`levelMm` signed; `levelCheck` = above (default) / both / off).
+- Several names separated by commas in the name filters (`NOUE CENTRALE,RIVE`), also in
+  `tekla_check_clashes`.
+- Core: `SolidShape.Extruded` (any cross-section swept, e.g. an H), `SolidShape.Extents`.
+
 ### Added (0.9.1-kea.3)
 
 - `tekla_create_connections_from_file`: insert connections in series from a jsonl/csv file — system

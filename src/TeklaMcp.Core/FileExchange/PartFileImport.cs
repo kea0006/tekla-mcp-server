@@ -68,7 +68,7 @@ public static class PartFileRowParser
             {
                 var udaName = key.Substring(4).Trim();
                 if (udaName.Length == 0) { error = "Empty UDA name in column 'uda:'."; return false; }
-                if (!string.IsNullOrEmpty(pair.Value)) spec.Udas[udaName] = pair.Value;
+                if (!string.IsNullOrEmpty(pair.Value)) spec.Udas[udaName] = pair.Value!;
                 continue;
             }
             if (!Known.Contains(key)) { error = $"Unknown column '{key}'."; return false; }

@@ -139,10 +139,88 @@ public class MemberCheckTests
     {
         // 161 mm high end, the top 61 mm above the support (top at z = 0).
         var r = Analyze(Rib("a4", 100, -100, 61));
-        var d = Assert.Single(AtEnd(r, "a4"));
-        Assert.Equal("void", d.Kind);
+        var defects = AtEnd(r, "a4");
+        var d = defects.Single(x => x.Kind == "void");
         Assert.Equal(61, d.ValueMm!.Value, 0);
         Assert.InRange(d.Percent!.Value, 34, 42); // 61 / 161 = 37.9 %
+        // The same end also rises 61 mm above the support top.
+        Assert.Equal(61, defects.Single(x => x.Kind == "level").LevelMm!.Value, 0);
+        Assert.Equal(2, defects.Count);
+    }
+
+    // --------------------------------------------------- open flank, level -------
+
+    /// <summary>HEA-like support along X: 300 high (z −300..0), flanges 200 × 15, web 10.</summary>
+    private static CheckPart HSupport()
+    {
+        var section = new List<(double W, double H)>
+        {
+            (-100, -150), (100, -150), (100, -135), (5, -135), (5, 135), (100, 135),
+            (100, 150), (-100, 150), (-100, 135), (-5, 135), (-5, -135), (-100, -135),
+        };
+        var start = P(0, 0, -150);
+        var end = P(4000, 0, -150);
+        return new CheckPart
+        {
+            Guid = "hea", Name = "NOUE CENTRALE", Profile = "HEA300", Type = "Beam",
+            Start = start, End = end, Shape = SolidShape.Extruded(start, end, Up, section),
+        };
+    }
+
+    [Fact]
+    public void Extruded_HSection_IsOpenBetweenFlanges()
+    {
+        var h = HSupport().Shape;
+        Assert.True(h.Contains(P(2000, 0, -150)));      // web
+        Assert.False(h.Contains(P(2000, 50, -150)));    // between the flanges
+        Assert.True(h.Contains(P(2000, 50, -5)));       // top flange
+        Assert.Equal(14, h.Faces.Count);                 // 12 sides + 2 ends
+    }
+
+    [Fact]
+    public void MemberEnd_OpenFlank_IsInfoNotVoidNorGap()
+    {
+        var r = MemberEndAnalyzer.Analyze(new[] { Rib("of", 100, -200, -100) }, new[] { HSupport() }, new MemberEndOptions());
+        var defects = AtEnd(r, "of");
+        var d = Assert.Single(defects);
+        Assert.Equal("open_flank", d.Kind);
+        Assert.Equal("info", d.Severity);
+        Assert.Equal("hea", d.OtherGuid);
+        Assert.Equal(1, r.EndsOk); // info only: the end is fine
+        Assert.Equal("info", r.Defects.Last().Severity);
+    }
+
+    [Fact]
+    public void MemberEnd_Level_AboveTheSupportTop()
+    {
+        // A1: 200 high end flush on the flank of the H support, its top 30 mm above the support top.
+        var r = MemberEndAnalyzer.Analyze(new[] { Rib("a1", 100, -170, 30) }, new[] { HSupport() }, new MemberEndOptions());
+        var level = AtEnd(r, "a1").Single(x => x.Kind == "level");
+        Assert.Equal(30, level.ValueMm!.Value, 0);
+        Assert.Equal(30, level.LevelMm!.Value, 0);
+        Assert.Equal("high", level.Severity);
+        Assert.Contains("above", level.Text);
+        Assert.DoesNotContain(AtEnd(r, "a1"), x => x.Kind == "gap");
+    }
+
+    [Fact]
+    public void MemberEnd_Level_BelowOnlyWhenAsked()
+    {
+        var rib = Rib("low", 100, -200, -100); // top 100 mm below the support top
+        Assert.DoesNotContain(Analyze(rib).Defects, x => x.Kind == "level");
+        var both = MemberEndAnalyzer.Analyze(new[] { rib }, new[] { Noue() }, new MemberEndOptions { LevelCheck = "both" });
+        Assert.Equal(-100, AtEnd(both, "low").Single(x => x.Kind == "level").LevelMm!.Value, 0);
+        var off = MemberEndAnalyzer.Analyze(new[] { Rib("hi", 100, -100, 61) }, new[] { Noue() }, new MemberEndOptions { LevelCheck = "off" });
+        Assert.DoesNotContain(off.Defects, x => x.Kind == "level");
+    }
+
+    [Fact]
+    public void MemberEnd_Level_NotCheckedWhenTheEndSitsOnTop()
+    {
+        // A post standing on the support top: the bearing face is the top, no level comparison.
+        var post = Part("post", "NERVURE", P(2000, 0, 1000), P(2000, 0, 0), 60, 60);
+        var r = MemberEndAnalyzer.Analyze(new[] { post }, new[] { Noue() }, new MemberEndOptions { LevelCheck = "both" });
+        Assert.DoesNotContain(r.Defects, x => x.Kind == "level");
     }
 
     [Fact]
@@ -175,8 +253,7 @@ public class MemberCheckTests
         var r = Analyze(Rib("a1", 130, -200, -100, 500), Rib("small", 103, -200, -100, 1500), Rib("a4", 100, -100, 61, 2500));
         var values = r.Defects.Select(d => (d.Severity, d.ValueMm ?? 0)).ToList();
         Assert.Equal("high", values[0].Severity);
-        Assert.Equal(61, values[0].Item2, 0);
-        Assert.Equal(30, values[1].Item2, 0);
+        Assert.Equal(new[] { 61.0, 61.0, 30.0 }, values.Take(3).Select(v => Math.Round(v.Item2)).ToArray()); // a4 void + level, a1 gap
         Assert.Equal("low", values.Last().Severity);
     }
 
@@ -198,6 +275,10 @@ public class MemberCheckTests
     [InlineData("NOUE*", "NOUE CENTRALE", true)]
     [InlineData("*CENTRALE", "NOUE CENTRALE", true)]
     [InlineData("NOUE*", "ARBA", false)]
+    [InlineData("NOUE CENTRALE,RIVE", "rive", true)]
+    [InlineData("NOUE CENTRALE, RIVE", "NOUE CENTRALE", true)]
+    [InlineData("NOUE CENTRALE,RIVE", "NOUE", false)]
+    [InlineData("NOUE*,RIVE", "NOUE LATERALE", true)]
     public void NameFilter_ExactOrWildcard(string pattern, string name, bool expected) =>
         Assert.Equal(expected, PartFilter.NameMatches(pattern, name));
 
@@ -225,6 +306,28 @@ public class MemberCheckTests
         Assert.Contains(result.Defects, d => d.Kind == "void" && Math.Abs(d.ValueMm!.Value - 61) < 1);
         // The far ends (y = 2000) rest on nothing.
         Assert.Equal(2, result.Defects.Count(d => d.Kind == "no_support"));
+    }
+
+    [Fact]
+    public void Mock_CheckMemberEnds_SeveralSupportNames()
+    {
+        var model = new MockTeklaModelService();
+        model.CreateParts(new[]
+        {
+            new PartSpec { Kind = "beam", Name = "NOUE CENTRALE", Profile = "RHS300*200", Start = P(0, 0, -150), End = P(4000, 0, -150) },
+            new PartSpec { Kind = "beam", Name = "RIVE", Profile = "RHS300*200", Start = P(0, 3000, -150), End = P(4000, 3000, -150) },
+            new PartSpec { Kind = "beam", Name = "NERVURE", Profile = "RHS100*60", Start = P(1000, 2900, -150), End = P(1000, 100, -150) },
+        }, apply: true);
+
+        var result = MemberEndChecker.Run(model, new MemberEndCheckRequest
+        {
+            Members = new PartFilter { Name = "NERVURE" },
+            Supports = new PartFilter { Name = "NOUE CENTRALE,RIVE" },
+        });
+
+        Assert.Equal(2, result.SupportsFound);
+        Assert.Equal(2, result.EndsOk); // both ends rest on a support
+        Assert.DoesNotContain(result.Defects, d => d.Kind == "no_support");
     }
 
     [Fact]

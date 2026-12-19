@@ -28,6 +28,9 @@ public sealed class MemberEndOptions
     public bool CheckCrossings { get; set; } = true;
     public bool IncludeOkEnds { get; set; }
 
+    /// <summary>above (default) | both | off — see <see cref="MemberEndCheckRequest.LevelCheck"/>.</summary>
+    public string LevelCheck { get; set; } = "above";
+
     /// <summary>Sample grid per end face for the void share.</summary>
     public int FaceSamples { get; set; } = 24;
 }
@@ -39,17 +42,24 @@ public sealed class MemberEndOptions
 /// <item>end faces = faces of the member solid in that half whose outward normal points along the
 /// member (n·d &gt; 0.5); the largest is the bearing (about) face;</item>
 /// <item>support = the support solid nearest to the about-face centre (within SearchDistance);</item>
-/// <item>gap / overlap = smallest signed distance from the end-face vertices to the support solid;</item>
 /// <item>bearing face = the support face facing the about face (normals opposed) nearest to it;
 /// out of plumb = spread of the about-face vertices across that plane, plus the angle;</item>
-/// <item>void = share of the about face whose projection on the bearing face (and faces coplanar
-/// with it) lands outside it, and the largest overhang in mm;</item>
+/// <item>envelope = the support's profile bounding rectangle swept along its reference line (axis,
+/// bearing normal, third axis). An H/U section is open between its flanges: the envelope, not the
+/// steel, is what the end meets;</item>
+/// <item>gap = smallest distance from the end-face vertices to the envelope; overlap = deepest
+/// end-face vertex inside the support STEEL;</item>
+/// <item>open_flank (info) = the end touches the envelope but no steel: plan a web connection;</item>
+/// <item>void = share of the about face whose projection on the bearing plane lands outside the
+/// envelope, and the largest overhang in mm;</item>
+/// <item>level = member top against support top, square to the support top, when the end meets
+/// a support side;</item>
 /// <item>crossings = member solid overlapping a support or another member beyond contact.</item>
 /// </list>
 /// </summary>
 public static class MemberEndAnalyzer
 {
-    private static readonly string[] SeverityOrder = { "high", "medium", "low" };
+    private static readonly string[] SeverityOrder = { "high", "medium", "low", "info" };
 
     public static string Severity(double valueMm) => valueMm >= 20 ? "high" : valueMm >= 5 ? "medium" : "low";
 
@@ -96,8 +106,10 @@ public static class MemberEndAnalyzer
                 {
                     if (defects.Any(d => d.Kind == "overlap")) reportedOverlap.Add(member.Guid + "|" + support.Guid);
                 }
-                if (defects.Count == 0) result.EndsOk++;
-                report.Ok = defects.Count == 0;
+                // An info remark (open flank) is not a fault: the end is still OK.
+                var faults = defects.Count(d => d.Severity != "info");
+                if (faults == 0) result.EndsOk++;
+                report.Ok = faults == 0;
                 result.Defects.AddRange(defects);
                 result.Ends?.Add(report);
             }
@@ -189,29 +201,42 @@ public static class MemberEndAnalyzer
         report.SupportName = chosen.Name;
         var sup = chosen.Shape;
 
-        // Gap / overlap: the end-face vertex nearest to (or deepest in) the support.
-        var minD = endVertices.Min(v => sup.SignedDistance(v));
-        report.ClearanceMm = Math.Round(minD, 1);
-        if (minD > tol)
-        {
-            var d = Defect(member, label, "gap", minD, where);
-            d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
-            d.Text = $"{member.Name} {label}: gap of {F(minD)} mm to {chosen.Name}.";
-            defects.Add(d);
-        }
-        else if (minD < -tol)
-        {
-            var d = Defect(member, label, "overlap", -minD, where);
-            d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
-            d.Text = $"{member.Name} {label}: runs {F(-minD)} mm into {chosen.Name}.";
-            defects.Add(d);
-        }
-
         // Bearing face: a support face looking back at the about face, the nearest one.
         var bearing = sup.Faces
             .Where(f => f.Normal.Dot(about.Normal) < -0.5)
             .OrderBy(f => f.Distance(centre))
             .FirstOrDefault();
+        var envelope = bearing == null ? null : Envelope.Of(chosen, bearing.Normal);
+
+        // Gap to the envelope (the profile's outline), overlap into the steel.
+        var steel = endVertices.Min(v => sup.SignedDistance(v));
+        var outline = envelope == null ? steel : endVertices.Min(v => envelope.SignedDistance(v));
+        report.ClearanceMm = Math.Round(Math.Min(steel, outline > tol ? outline : steel), 1);
+        if (outline > tol)
+        {
+            var d = Defect(member, label, "gap", outline, where);
+            d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
+            d.Text = $"{member.Name} {label}: gap of {F(outline)} mm to {chosen.Name}.";
+            defects.Add(d);
+        }
+        else if (steel < -tol)
+        {
+            var d = Defect(member, label, "overlap", -steel, where);
+            d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
+            d.Text = $"{member.Name} {label}: runs {F(-steel)} mm into {chosen.Name}.";
+            defects.Add(d);
+        }
+        else if (steel > tol)
+        {
+            // At the outline, but the nearest steel is further: the open flank of an H/U section.
+            report.OpenFlank = true;
+            var d = Defect(member, label, "open_flank", steel, where);
+            d.Severity = "info";
+            d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
+            d.Text = $"{member.Name} {label}: end on the open flank of {chosen.Name} (between the flanges, nearest steel " +
+                     $"{F(steel)} mm behind) — plan a connection to the web.";
+            defects.Add(d);
+        }
         if (bearing == null) return defects;
 
         // Out of plumb: spread of the about face across the bearing plane.
@@ -230,22 +255,27 @@ public static class MemberEndAnalyzer
             defects.Add(d);
         }
 
-        // Void: project the about face on the bearing plane; the part landing off the bearing
-        // face (and faces coplanar with it) bears on nothing.
-        var coplanar = sup.Faces
-            .Where(f => f.Normal.Dot(bearing.Normal) > 0.9998 && Math.Abs(bearing.PlaneDistance(f.Origin)) < 1.0)
-            .ToList();
-        SolidVec Project(SolidVec p) => p - bearing.Normal * bearing.PlaneDistance(p);
-        double Off(SolidVec p)
+        // Void: project the about face on the bearing plane; what lands outside the envelope
+        // (or, for a support without a reference line, outside the bearing face and the faces
+        // coplanar with it) bears on nothing.
+        Func<SolidVec, double> off;
+        if (envelope != null) off = envelope.OutsideAcross;
+        else
         {
-            var q = Project(p);
-            return coplanar.Min(f => f.InPlaneDistance(q));
+            var coplanar = sup.Faces
+                .Where(f => f.Normal.Dot(bearing.Normal) > 0.9998 && Math.Abs(bearing.PlaneDistance(f.Origin)) < 1.0)
+                .ToList();
+            off = p =>
+            {
+                var q = p - bearing.Normal * bearing.PlaneDistance(p);
+                return coplanar.Min(f => f.InPlaneDistance(q));
+            };
         }
         var samples = about.Sample(Math.Max(4, options.FaceSamples));
         if (samples.Count == 0) samples = about.Outer.ToList();
-        var outside = samples.Count(p => Off(p) > 0);
+        var outside = samples.Count(p => off(p) > 0);
         var percent = 100.0 * outside / samples.Count;
-        var overhang = about.Outer.Select(Off).Concat(samples.Select(Off)).Max();
+        var overhang = about.Outer.Select(off).Concat(samples.Select(off)).Max();
         report.OverhangMm = Math.Round(overhang, 1);
         report.VoidPercent = Math.Round(percent, 1);
         if (overhang > tol && percent > 0)
@@ -256,7 +286,89 @@ public static class MemberEndAnalyzer
             d.Text = $"{member.Name} {label}: {F(overhang)} mm of the end ({F(percent)} % of its face) bears on nothing beyond {chosen.Name}.";
             defects.Add(d);
         }
+
+        // Level: member top against support top, when the end meets a support SIDE.
+        var mode = (options.LevelCheck ?? "above").Trim().ToLowerInvariant();
+        if (envelope != null && mode != "off" && envelope.TryTop(out var up, out var supportTop))
+        {
+            var level = endVertices.Max(v => v.Dot(up)) - supportTop;
+            report.LevelMm = Math.Round(level, 1);
+            if (level > tol || (mode == "both" && level < -tol))
+            {
+                var d = Defect(member, label, "level", Math.Abs(level), where);
+                d.LevelMm = Math.Round(level, 1);
+                d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
+                d.Text = $"{member.Name} {label}: top is {F(Math.Abs(level))} mm {(level > 0 ? "above" : "below")} the top of " +
+                         $"{chosen.Name} (square to the support top).";
+                defects.Add(d);
+            }
+        }
         return defects;
+    }
+
+    /// <summary>
+    /// A support's envelope: the box around its solid in the frame (reference-line axis A, bearing
+    /// normal N made square to A, T = A × N) — for a straight member, its profile's bounding
+    /// rectangle swept along it. Null without a reference line.
+    /// </summary>
+    private sealed class Envelope
+    {
+        private readonly SolidVec _a, _n, _t;
+        private readonly (double Min, double Max)[] _ext;
+
+        private Envelope(SolidVec a, SolidVec n, SolidVec t, (double Min, double Max)[] ext)
+        {
+            _a = a; _n = n; _t = t; _ext = ext;
+        }
+
+        public static Envelope? Of(CheckPart support, SolidVec bearingNormal)
+        {
+            if (support.Start == null || support.End == null) return null;
+            var a = (SolidVec.From(support.End) - SolidVec.From(support.Start)).Normalized();
+            if (a.Length < 0.5) return null;
+            var n = (bearingNormal - a * bearingNormal.Dot(a)).Normalized();
+            if (n.Length < 0.5) return null; // bearing on the support's end: no side envelope
+            var t = a.Cross(n);
+            return new Envelope(a, n, t, support.Shape.Extents(a, n, t));
+        }
+
+        private static double Out(double v, (double Min, double Max) r) => Math.Max(0, Math.Max(r.Min - v, v - r.Max));
+
+        /// <summary>Signed distance to the box: negative inside (depth), positive outside.</summary>
+        public double SignedDistance(SolidVec p)
+        {
+            var c = new[] { p.Dot(_a), p.Dot(_n), p.Dot(_t) };
+            double sum = 0, depth = double.MaxValue;
+            for (var k = 0; k < 3; k++)
+            {
+                var o = Out(c[k], _ext[k]);
+                sum += o * o;
+                depth = Math.Min(depth, Math.Min(c[k] - _ext[k].Min, _ext[k].Max - c[k]));
+            }
+            return sum > 0 ? Math.Sqrt(sum) : -depth;
+        }
+
+        /// <summary>How far p lies outside the envelope ACROSS the bearing plane (along A and T), mm.</summary>
+        public double OutsideAcross(SolidVec p)
+        {
+            double oa = Out(p.Dot(_a), _ext[0]), ot = Out(p.Dot(_t), _ext[2]);
+            return Math.Sqrt(oa * oa + ot * ot);
+        }
+
+        /// <summary>
+        /// The support's top: the side axis (±T) pointing most upward, and the envelope's extent
+        /// along it. False when the bearing normal itself is the most upward axis (the end sits on
+        /// or under the support) or nothing points clearly up.
+        /// </summary>
+        public bool TryTop(out SolidVec up, out double top)
+        {
+            var candidates = new[] { _n, _n * -1, _t, _t * -1 };
+            up = candidates.OrderByDescending(v => v.Z).First();
+            top = 0;
+            if (up.Z < 0.3 || Math.Abs(up.Dot(_n)) > 0.5) return false;
+            top = up.Dot(_t) > 0 ? _ext[2].Max : -_ext[2].Min;
+            return true;
+        }
     }
 
     private static void AddCrossings(

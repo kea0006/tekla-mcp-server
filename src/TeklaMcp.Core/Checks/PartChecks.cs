@@ -21,17 +21,25 @@ public static class CheckPartLoader
     {
         truncated = false;
         maxParts = Math.Max(1, Math.Min(maxParts, 2000));
-        var query = new ObjectQuery
-        {
-            NameContains = filter.NameFragment(),
-            Class = string.IsNullOrWhiteSpace(filter.Class) ? null : filter.Class!.Trim(),
-            Profile = string.IsNullOrWhiteSpace(filter.Profile) ? null : filter.Profile!.Trim(),
-            GuidIn = filter.Guids.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).ToList(),
-            UseSelection = filter.UseSelection,
-        };
-        // The backend matches the name as a substring: read more, keep the exact/wildcard matches.
+        // Several comma-separated names: one backend read per name (each pre-filtered by its
+        // longest literal piece), then exact/wildcard matching here.
+        var names = PartFilter.SplitNames(filter.Name);
+        var fragments = names.Count == 0 ? new List<string?> { null } : names.Select(PartFilter.NameFragment).ToList();
         var scanLimit = Math.Min(maxParts * 4 + 50, 8000);
-        var found = model.FindObjects(query, scanLimit)
+        var found = new List<ModelObjectInfo>();
+        foreach (var fragment in fragments.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var query = new ObjectQuery
+            {
+                NameContains = fragment,
+                Class = string.IsNullOrWhiteSpace(filter.Class) ? null : filter.Class!.Trim(),
+                Profile = string.IsNullOrWhiteSpace(filter.Profile) ? null : filter.Profile!.Trim(),
+                GuidIn = filter.Guids.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).ToList(),
+                UseSelection = filter.UseSelection,
+            };
+            found.AddRange(model.FindObjects(query, scanLimit));
+        }
+        found = found
             .Where(o => PartFilter.NameMatches(filter.Name, o.Name))
             .Where(o => o.Type != "Connection" && o.Type != "Component" && o.Type != "Detail")
             .GroupBy(o => o.Guid, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
@@ -123,6 +131,7 @@ public static class MemberEndChecker
             SearchDistanceMm = request.SearchDistanceMm,
             PlumbToleranceMm = request.PlumbToleranceMm,
             CheckCrossings = request.CheckCrossings,
+            LevelCheck = request.LevelCheck,
             IncludeOkEnds = request.IncludeOkEnds,
         });
         result.Backend = CheckPartLoader.BackendOf(model);

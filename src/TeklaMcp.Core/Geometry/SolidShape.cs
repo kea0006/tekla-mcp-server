@@ -314,6 +314,76 @@ public sealed class SolidShape
         yield return F(yy, s10, s11, e11, e10);
     }
 
+    /// <summary>
+    /// The faces of a cross-section swept straight from start to end — any simple polygon, e.g. an
+    /// H section. Section points are (W, H): W across, H along <paramref name="up"/> (made
+    /// perpendicular to the axis), in the same frame as <see cref="OrientedBoxFaces"/>.
+    /// </summary>
+    public static IEnumerable<(Point3D Normal, List<Point3D> Loop)> ExtrudedFaces(
+        Point3D start, Point3D end, Point3D up, IReadOnlyList<(double W, double H)> section)
+    {
+        var s = SolidVec.From(start);
+        var e = SolidVec.From(end);
+        var ax = (e - s).Normalized();
+        var u = SolidVec.From(up);
+        var zz = (u - ax * u.Dot(ax)).Normalized();
+        if (zz.Length < 0.5)
+        {
+            var alt = Math.Abs(ax.X) < 0.9 ? new SolidVec(1, 0, 0) : new SolidVec(0, 1, 0);
+            zz = (alt - ax * alt.Dot(ax)).Normalized();
+        }
+        var yy = zz.Cross(ax);
+
+        // Counter-clockwise in (W, H): then the outward normal of edge a→b is (dH, −dW).
+        var pts = section.ToList();
+        double area = 0;
+        for (var i = 0; i < pts.Count; i++)
+        {
+            var a = pts[i]; var b = pts[(i + 1) % pts.Count];
+            area += a.W * b.H - b.W * a.H;
+        }
+        if (area < 0) pts.Reverse();
+
+        SolidVec C(SolidVec p, (double W, double H) q) => p + yy * q.W + zz * q.H;
+        Point3D[] Ring(SolidVec p) => pts.Select(q => C(p, q).ToPoint()).ToArray();
+        var startRing = Ring(s);
+        var endRing = Ring(e);
+        yield return ((ax * -1).ToPoint(), startRing.Reverse().ToList());
+        yield return (ax.ToPoint(), endRing.ToList());
+        for (var i = 0; i < pts.Count; i++)
+        {
+            var j = (i + 1) % pts.Count;
+            double dW = pts[j].W - pts[i].W, dH = pts[j].H - pts[i].H;
+            var n = (yy * dH + zz * -dW).Normalized();
+            yield return (n.ToPoint(), new List<Point3D> { startRing[i], startRing[j], endRing[j], endRing[i] });
+        }
+    }
+
+    public static SolidShape Extruded(Point3D start, Point3D end, Point3D up, IReadOnlyList<(double W, double H)> section) =>
+        FromFaces(ExtrudedFaces(start, end, up, section));
+
+    private static SolidShape FromFaces(IEnumerable<(Point3D Normal, List<Point3D> Loop)> faces) =>
+        new SolidShape(faces
+            .Select(f => new ShapeFace(SolidVec.From(f.Normal), new[] { (IReadOnlyList<SolidVec>)f.Loop.Select(SolidVec.From).ToList() }))
+            .ToList());
+
+    /// <summary>
+    /// Box around this solid in a frame of three orthonormal axes: (min, max) of the vertices along
+    /// each. For a straight member with axis along its reference line this is the profile's
+    /// bounding rectangle swept — its envelope.
+    /// </summary>
+    public (double Min, double Max)[] Extents(SolidVec a, SolidVec b, SolidVec c)
+    {
+        var axes = new[] { a, b, c };
+        var result = new (double Min, double Max)[3];
+        for (var k = 0; k < 3; k++)
+        {
+            var values = Vertices.Select(v => v.Dot(axes[k])).ToList();
+            result[k] = (values.Min(), values.Max());
+        }
+        return result;
+    }
+
     public static SolidShape OrientedBox(Point3D start, Point3D end, Point3D up, double width, double height) =>
         new SolidShape(OrientedBoxFaces(start, end, up, width, height)
             .Select(f => new ShapeFace(SolidVec.From(f.Normal), new[] { (IReadOnlyList<SolidVec>)f.Loop.Select(SolidVec.From).ToList() }))
