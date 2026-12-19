@@ -166,7 +166,7 @@ mode for that.
 | `analytics` | 10 | count / sum / group / distinct values, material breakdown, attribute search and UDA discovery, QA checks, selection, table export |
 | `files` | 4 | `tekla_export_parts_file`, `tekla_set_udas_from_file`, `tekla_create_parts_from_file`, `tekla_export_reference_objects_file` |
 | `drawings` | 54 | every drawing tool, `tekla_capture_drawing` included (about 82k characters on its own) |
-| `scripting` | 5 | `tekla_run_csharp`, `tekla_check_csharp`, API reference search and docs |
+| `scripting` | 7 | `tekla_run_csharp`, `tekla_check_csharp`, trust session open/close, API reference search and docs |
 | `visual` | 2 | `tekla_capture_view`, `tekla_render_schematic` |
 
 Both switches are read once at startup; restart the server (the MCP client) after changing them.

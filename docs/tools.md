@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **121 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **123 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 71
+approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 73
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -331,7 +331,9 @@ The Tekla Open API is far larger than this tool set. When no dedicated tool cove
 | `tekla_get_api_doc` | Full reference page for one type: every constructor/property/method signature with summaries. |
 | `tekla_get_api_reference_status` | Report whether the local offline reference is ready, where it comes from (generated from the installed Tekla / configured / repository copy) or how to set it up; the first call for a Tekla build starts generating it. |
 | `tekla_check_csharp` | Policy-check and compile the exact source (max 32,000 chars) without executing it; returns SHA-256 + semantically refined mutations for approval, and a `checkId` to run it by. Pass `includeReferences=true` for the full per-assembly reference list on a passing check. |
-| `tekla_run_csharp` | Run a C# script (top-level statements, Tekla namespaces pre-imported, `Print(...)` for output, last expression = JSON return value). Mutating runs need `allowMutations=true` plus `expectedSha256` from the check; `checkId` runs the checked text without sending it again. |
+| `tekla_run_csharp` | Run a C# script (top-level statements, Tekla namespaces pre-imported, `Print(...)` for output, last expression = JSON return value). Mutating runs need `allowMutations=true` plus `expectedSha256` from the check; `checkId` runs the checked text without sending it again. With `trustSessionToken` (see below) a mutating run needs neither the check nor the hash. |
+| `tekla_open_trust_session` | Open a time-limited trust session for ONE model in the running Tekla (`modelPath` and the user's own words `userRequest` required; `durationMinutes` default 120, 5–480). Returns a `token`: `tekla_run_csharp` with `trustSessionToken` + `allowMutations=true` then runs a mutating script in one call. Example: `{"modelPath":"C:\\TeklaStructuresModels\\91266-COPIE","userRequest":"je te fais confiance sur cette copie pour 2 h"}`. |
+| `tekla_close_trust_session` | End the open trust session now (`token` optional), or with `statusOnly=true` report it (model, minutes left, runs) without ending it. |
 
 Safety model:
 
@@ -342,6 +344,7 @@ Safety model:
   clients abort a request after ~60 s anyway, so big scans should be chunked rather than given a
   longer deadline.
 - **Compile before consent, run only what was approved.** `tekla_check_csharp` never connects to or executes against the model, so a proposed mutation can be verified before approval; its `codeSha256` identifies the exact reviewed source. `tekla_run_csharp` with `allowMutations=true` **requires** that hash as `expectedSha256` and refuses, before compiling, a script whose source no longer matches it (new in 0.8.0 — clients that ran mutating scripts without the check step must add it). The live backend compiles against every installed managed `Tekla.Structures*.dll` (including Drawing/Dialog when present). Drawing is not a global import because its `Part`/`View` types are ambiguous — use `using TSD = Tekla.Structures.Drawing;`.
+- **Trust session (one call per mutation).** When the user explicitly gives a general go-ahead for one model, `tekla_open_trust_session` binds that go-ahead to the model path, the Tekla process (PID + start time) and a lifetime (default 2 h, max 8 h). A run with its token still goes policy → compile → execute, still needs `allowMutations=true`, still honours read-only mode and `expectedModelPath`; it only skips the separate check and `expectedSha256` (a hash, if sent, is still checked). The result carries `codeSha256` and `trustSession`; every open/run/refusal/close is appended to `%LOCALAPPDATA%\TeklaMcp\trust-sessions.log` (session id, never the token). The session ends by itself on expiry, on another model, or after a Tekla restart, and the run is refused with a message saying which. It cannot be opened when the Tekla process is not identified (several instances), and a server restart forgets it. Without a token nothing changes.
 - **Right model.** `expectedModelPath` refuses the run before anything is compiled when the connected Tekla has another model open; the result reports the `target` model and Tekla process. A script's own writes cannot be observed, so there is no `outcome` — `executed`/`executionAttempted` are the signal.
 - **Bounded output.** `Print` uses private host-owned storage capped at 500 lines / 64,000 characters; the return value is rendered inside the timeout worker as capped, always-valid JSON (6 nesting levels, 100 items per list, 4,000 characters per string). Any cap that fires sets `returnValueTruncated` (+ `returnValueTruncation`), so a cut result is never mistaken for the whole.
 - On the **mock backend** scripts are validated and compiled but never executed (compilation needs Tekla DLLs — point `TEKLA_MCP_SCRIPT_REF_DIR` at a folder with `Tekla.Structures*.dll`, e.g. extracted from the NuGet packages).

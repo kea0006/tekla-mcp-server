@@ -54,6 +54,15 @@ public sealed class ScriptResult
     public string? CheckId { get; set; }
 
     /// <summary>
+    /// Trust session the run was accepted under (tekla_open_trust_session), instead of an
+    /// expectedSha256 approval. Null for ordinary runs.
+    /// </summary>
+    public TrustSessionInfo? TrustSession { get; set; }
+
+    /// <summary>Journal file that recorded this trust-session run (best-effort; null if not written).</summary>
+    public string? TrustJournalPath { get; set; }
+
+    /// <summary>
     /// Mutating API member names detected syntactically, even when execution is allowed or
     /// the request is compile-only. This is conservative and may include false positives.
     /// </summary>

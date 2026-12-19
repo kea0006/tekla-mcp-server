@@ -134,7 +134,11 @@ const string serverInstructions =
     "expectedSha256 = the codeSha256 the check returned (any edit after approval changes the hash " +
     "and the run is refused — check and approve again; line endings and trailing whitespace do " +
     "not count). Pass the check's checkId instead of re-sending the code — and keep changes traceable (MCP_ORIGIN " +
-    "UDA) and reversible (Tekla Ctrl+Z).\n\n" +
+    "UDA) and reversible (Tekla Ctrl+Z). When the USER explicitly asks to trust your scripts on one " +
+    "model for a while, tekla_open_trust_session returns a token; tekla_run_csharp with " +
+    "trustSessionToken + allowMutations=true then runs a mutating script in one call (policy and " +
+    "compile still applied, each run logged). Still describe each change first; never open a " +
+    "session unasked, and when one is refused (expired, other model, Tekla restarted) ask the user.\n\n" +
     "WRITE RESULTS say what happened: outcome = planned (preview) / not_written / committed / " +
     "partial (see errors) / unknown, plus target = the model path and Tekla PID the write went to. " +
     "For an unknown PDF export, check the requested file and the DPMPrinter log before printing again. " +

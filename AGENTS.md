@@ -170,7 +170,7 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
    short overview: it lists toolsets, not tools — keep per-tool detail in `docs/tools.md`.
 6. **Bump the smoke's tool count.** `tests/TeklaMcp.Smoke` asserts the EXACT number of registered
    tools, passed as its second argument in BOTH `.github/workflows/ci.yml` and
-   `.github/workflows/release.yml` (currently `121`). Adding or removing a tool without changing
+   `.github/workflows/release.yml` (currently `123`). Adding or removing a tool without changing
    both fails CI. Keep workflows, the documented counts and `tools/list` equal.
 7. Add the user-facing change to `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and tests in
    `tests/TeklaMcp.Tests` for any Core/Mock/Scripting logic.
@@ -688,6 +688,13 @@ dedicated tool exists. Rules for maintaining it:
   `allowMutations=true`; the tool description obliges the agent to show the user the script and
   get explicit approval first, and to keep changes traceable (`MCP_ORIGIN` UDA) — keep that
   contract wording intact.
+- **Trust sessions (`TrustSessionStore`, `TrustJournal`) are an ALTERNATIVE approval, not a bypass
+  of the pipeline.** `tekla_open_trust_session` binds the user's general go-ahead to one model path,
+  one Tekla process (PID + start time; no PID = no session) and a lifetime (≤ 8 h); a run with
+  `trustSessionToken` replaces only the `expectedSha256` requirement — policy, compile,
+  `allowMutations`, read-only mode and `expectedModelPath` stay in force, a sent hash is still
+  checked, and the target is validated BEFORE compiling. A session that fails validation is ended,
+  not just refused. Journal every open/run/refusal/close with the session id, never the token.
 - **Never let scripts touch stdout** — `Console` is banned by policy; script output goes through
   private host-owned `ScriptGlobals.Print` storage (line + total-character caps, snapshot only)
   and `SafeJson` (capped, defensive, always valid JSON). Return-value serialization stays inside

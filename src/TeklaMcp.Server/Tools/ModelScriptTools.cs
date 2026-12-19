@@ -29,6 +29,11 @@ public static class ModelScriptTools
         "mutating run without it, or with a hash that no longer matches the source, is rejected unexecuted. " +
         "Instead of sending the source again, pass the check's checkId: the server runs exactly the checked text. " +
         "The hash ignores line endings and trailing whitespace; everything else counts.\n" +
+        "TRUST SESSION (one call per mutation): when the user has opened a trust session for the model with " +
+        "tekla_open_trust_session, pass its token as trustSessionToken with allowMutations=true — no separate " +
+        "check and no expectedSha256 needed. The server still applies the policy and compiles before executing, " +
+        "returns codeSha256 and logs the run. The session is refused once it expires, if another model is open, " +
+        "or if Tekla was restarted: then ask the user, never reopen a session on your own.\n" +
         "\n" +
         "SCRIPT ENVIRONMENT:\n" +
         "- C# top-level statements (no class/Main needed). Pre-imported namespaces: System, System.Collections.Generic, " +
@@ -110,7 +115,11 @@ public static class ModelScriptTools
         string? expectedModelPath = null,
         [Description("checkId from tekla_check_csharp: run exactly the checked text instead of sending code. " +
                      "expectedSha256 still binds a mutating run to the approved version.")]
-        string? checkId = null)
+        string? checkId = null,
+        [Description("Token from tekla_open_trust_session. With allowMutations=true it replaces expectedSha256: " +
+                     "the run is accepted in one call while the session is valid for the open model. " +
+                     "If expectedSha256 is passed too, it is still checked.")]
+        string? trustSessionToken = null)
     {
         if (!string.IsNullOrWhiteSpace(checkId))
         {
@@ -137,6 +146,10 @@ public static class ModelScriptTools
                 Error = ToolExposure.ReadOnlyRefusal("tekla_run_csharp"),
                 Guidance = "Nothing was compiled or executed. tekla_check_csharp still compiles a script without running it.",
             };
+
+        if (!string.IsNullOrWhiteSpace(trustSessionToken))
+            return RunUnderTrustSession(model, code, allowMutations, timeoutSeconds, expectedSha256,
+                expectedModelPath, trustSessionToken!);
 
         var rejected = ScriptApprovalGate.Check(code, allowMutations, expectedSha256);
         if (rejected != null) return rejected;
@@ -196,6 +209,163 @@ public static class ModelScriptTools
         }
         return result;
     }
+
+    /// <summary>
+    /// The one-call path (fork lot 1). The target is resolved and the session validated against it
+    /// BEFORE anything is compiled; then the ordinary pipeline (policy → compile → execute) runs, so
+    /// the policy and the banned APIs apply exactly as on any other run. Every outcome is journaled.
+    /// </summary>
+    private static ScriptResult RunUnderTrustSession(
+        ITeklaModelService model, string code, bool allowMutations, int timeoutSeconds,
+        string? expectedSha256, string? expectedModelPath, string token)
+    {
+        var sha = ScriptEngine.ComputeCodeSha256(code);
+        WriteTarget target;
+        try
+        {
+            target = ToolHelpers.ResolveTarget(model, expectedModelPath);
+        }
+        catch (Exception ex)
+        {
+            return TrustRefusal(code, sha, ex.Message, "-");
+        }
+
+        var session = TrustSessions.Validate(token, target, out var sessionError);
+        if (session == null)
+        {
+            var active = TrustSessions.Active();
+            return TrustRefusal(code, sha, sessionError!, active?.SessionId ?? "-");
+        }
+
+        // A hash the agent chose to send still binds the run (it guards against drift either way).
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            var mismatch = ScriptApprovalGate.Check(code, allowMutations, expectedSha256);
+            if (mismatch != null)
+            {
+                mismatch.TrustSession = session;
+                mismatch.TrustJournalPath = TrustJournal.Append(session.SessionId, "refused", "sha256=" + sha +
+                    " expectedSha256 mismatch");
+                return mismatch;
+            }
+        }
+
+        var result = model.ExecuteScript(code, allowMutations, timeoutSeconds);
+        result.Target = target;
+        result.TrustSession = session;
+        result.TrustJournalPath = TrustJournal.Append(session.SessionId, "run",
+            "sha256=" + result.CodeSha256 + " model=" + target.ModelPath + " pid=" + target.TeklaPid +
+            " allowMutations=" + allowMutations + " stage=" + result.Stage + " success=" + result.Success +
+            " executed=" + result.Executed + " mutating=[" + string.Join(",", result.DetectedMutatingMembers) + "]" +
+            " ms=" + result.DurationMs);
+        return result;
+    }
+
+    private static ScriptResult TrustRefusal(string code, string sha, string message, string sessionId)
+    {
+        var result = new ScriptResult
+        {
+            Success = false,
+            Stage = "policy",
+            CodeSha256 = sha,
+            Guidance = "Nothing was compiled or executed.",
+        };
+        result.PolicyViolations.Add(message);
+        result.TrustJournalPath = TrustJournal.Append(sessionId, "refused", "sha256=" + sha + " " + message);
+        return result;
+    }
+
+    /// <summary>The trust session for one-call mutating runs (fork lot 1), in memory.</summary>
+    private static readonly TrustSessionStore TrustSessions = new TrustSessionStore();
+
+    [McpServerTool(Name = "tekla_open_trust_session", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description(
+        "Open a TRUST SESSION so that mutating tekla_run_csharp scripts run in ONE call (no tekla_check_csharp, no " +
+        "expectedSha256) for ONE model, in the Tekla process running now, for a limited time (default 120 min, " +
+        "5–480). Call it ONLY when the user explicitly asked, in this conversation, to trust your scripts on this " +
+        "model for a while — never on your own initiative, never to get past a refusal. Show the user the model path " +
+        "and duration you will use. The policy (banned APIs), allowMutations=true, read-only mode and the target " +
+        "check still apply to every run; each run is logged with its SHA-256 in " +
+        "%LOCALAPPDATA%\\TeklaMcp\\trust-sessions.log. The session ends by itself on expiry, when another model is " +
+        "opened, or when Tekla restarts; opening a new one replaces the previous one. Returns the token to pass as " +
+        "trustSessionToken. Refused when the Tekla process cannot be identified (several instances open).")]
+    public static TrustSessionResult OpenTrustSession(
+        ITeklaModelService model,
+        [Description("REQUIRED: the model folder (or .db1) the user trusts, e.g. modelPath from " +
+                     "tekla_get_connection_info. Refused if the connected Tekla has another model open.")]
+        string modelPath,
+        [Description("REQUIRED: the user's own words granting the trust (quoted), recorded in the journal.")]
+        string userRequest,
+        [Description("Lifetime in minutes (default 120, min 5, max 480).")]
+        int durationMinutes = 120)
+    {
+        if (string.IsNullOrWhiteSpace(modelPath))
+            throw new ModelContextProtocol.McpException(
+                "modelPath is required: a trust session is bound to one model. Pass the modelPath from " +
+                "tekla_get_connection_info after the user confirmed it.");
+        if (string.IsNullOrWhiteSpace(userRequest))
+            throw new ModelContextProtocol.McpException(
+                "userRequest is required: quote the user's own words asking for the trust session. " +
+                "Do not open one without an explicit request.");
+
+        // Refuses in read-only mode and on another model, before anything is stored.
+        var target = ToolHelpers.ResolveTarget(model, modelPath);
+        var info = TrustSessions.Open(target, TimeSpan.FromMinutes(durationMinutes <= 0 ? 120 : durationMinutes),
+            out var token, out var error);
+        if (info == null)
+            return new TrustSessionResult { Success = false, Operation = "open", Error = error };
+
+        var journal = TrustJournal.Append(info.SessionId, "open",
+            "model=" + info.ModelPath + " pid=" + info.TeklaPid + " started=" + info.TeklaStartedAt +
+            " minutes=" + info.DurationMinutes + (info.Replaced != null ? " replaces=" + info.Replaced : "") +
+            " user=\"" + Clip(userRequest.Trim(), 300) + "\"");
+        return new TrustSessionResult
+        {
+            Success = true,
+            Operation = "open",
+            Token = token,
+            Session = info,
+            JournalPath = journal,
+            Guidance = "Pass token as trustSessionToken (with allowMutations=true) to tekla_run_csharp. Tell the user " +
+                       "the session is open until " + info.ExpiresAtUtc + " UTC and that tekla_close_trust_session " +
+                       "ends it. Still describe each change before running it, and set MCP_ORIGIN where practical.",
+        };
+    }
+
+    [McpServerTool(Name = "tekla_close_trust_session", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description(
+        "End the open trust session now (see tekla_open_trust_session). Without a token it ends whichever session " +
+        "is open; with statusOnly=true it only reports the open session (model, minutes left, runs) and ends nothing. " +
+        "After closing, mutating scripts need tekla_check_csharp + expectedSha256 again.")]
+    public static TrustSessionResult CloseTrustSession(
+        ITeklaModelService model,
+        [Description("Token of the session to end (optional).")] string? token = null,
+        [Description("Only report the open session, do not end it (default false).")] bool statusOnly = false)
+    {
+        if (statusOnly)
+        {
+            var active = TrustSessions.Active();
+            return new TrustSessionResult
+            {
+                Success = true,
+                Operation = "status",
+                Session = active,
+                Guidance = active == null ? "No trust session is open." : null,
+            };
+        }
+        var info = TrustSessions.Close(token, out var error);
+        if (info == null)
+            return new TrustSessionResult { Success = false, Operation = "close", Error = error };
+        return new TrustSessionResult
+        {
+            Success = true,
+            Operation = "close",
+            Session = info,
+            JournalPath = TrustJournal.Append(info.SessionId, "close", "runs=" + info.Runs),
+        };
+    }
+
+    private static string Clip(string s, int max) => s.Length <= max ? s : s.Substring(0, max);
 
     /// <summary>Scripts that passed tekla_check_csharp, by checkId (issue #40).</summary>
     private static readonly ScriptCheckStore CheckedScripts = new ScriptCheckStore();

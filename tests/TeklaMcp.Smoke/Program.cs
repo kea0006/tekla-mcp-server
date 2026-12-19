@@ -108,6 +108,25 @@ await using (var client = await Connect(new Dictionary<string, string?>
     Require(unapprovedText.Contains("requires expectedSha256"),
         "Mutating tekla_run_csharp without expectedSha256 was not rejected: " + unapprovedText);
 
+    // Fork lot 1: an unknown trust-session token never unlocks a run, and the mock (no Tekla
+    // process to bind a restart check to) never opens a session.
+    var badTokenText = await CallText(client, "tekla_run_csharp",
+        new Dictionary<string, object?>
+        {
+            ["code"] = "new Model().CommitChanges();", ["allowMutations"] = true, ["trustSessionToken"] = "trust-forged",
+        });
+    Require(badTokenText.Contains("Unknown trust session") && badTokenText.Contains("\"executed\":false"),
+        "tekla_run_csharp accepted an unknown trust session token: " + badTokenText);
+    var otherModelTrust = await TryCall(client, "tekla_open_trust_session",
+        new Dictionary<string, object?> { ["modelPath"] = "C:\\nowhere\\other-model", ["userRequest"] = "smoke" });
+    Require(otherModelTrust != null && otherModelTrust.Contains("Refused before writing"),
+        "tekla_open_trust_session opened on another model: " + otherModelTrust);
+    var mockModelPath = System.Text.Json.JsonDocument.Parse(statusText).RootElement.GetProperty("modelPath").GetString();
+    var mockTrustText = await CallText(client, "tekla_open_trust_session",
+        new Dictionary<string, object?> { ["modelPath"] = mockModelPath, ["userRequest"] = "smoke" });
+    Require(mockTrustText.Contains("\"success\":false") && mockTrustText.Contains("could not be identified"),
+        "tekla_open_trust_session opened without an identified Tekla process: " + mockTrustText);
+
     // Issue #49 F7: missing GUID must return an explicit JSON object, never an empty response.
     var missingGuidText = await CallText(client, "tekla_get_object_by_guid",
         new Dictionary<string, object?> { ["guid"] = "00000000-0000-0000-0000-000000000000" });

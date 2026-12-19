@@ -11,7 +11,7 @@
 [![Release](https://img.shields.io/github/v/release/tempalg1n/tekla-mcp-server?color=1F5FA8)](https://github.com/tempalg1n/tekla-mcp-server/releases)
 [![CI](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml)
 [![Tekla Structures 2021–2026](https://img.shields.io/badge/Tekla%20Structures-2021%E2%80%932026-1F5FA8)](#поддерживаемые-версии-tekla)
-[![Tools](https://img.shields.io/badge/MCP%20tools-121-555)](docs/tools.md)
+[![Tools](https://img.shields.io/badge/MCP%20tools-123-555)](docs/tools.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 [Быстрый старт](#быстрый-старт-windows) · [Что умеет](#что-умеет) · [Безопасность](#безопасность) ·
@@ -30,7 +30,7 @@
 
 ```mermaid
 flowchart LR
-    A["ИИ-ассистент<br/>Claude · Codex · Cursor"] -- "MCP через stdio" --> S["Tekla MCP Server<br/>121 инструмент"]
+    A["ИИ-ассистент<br/>Claude · Codex · Cursor"] -- "MCP через stdio" --> S["Tekla MCP Server<br/>123 инструмента"]
     S -- "Tekla Open API" --> T["Tekla Structures<br/>открытая модель и чертежи"]
 ```
 
@@ -104,7 +104,7 @@ flowchart LR
 
 ## Инструменты
 
-121 инструмент в семи наборах. `TEKLA_MCP_TOOLSETS` позволяет отдавать только часть наборов —
+123 инструмента в семи наборах. `TEKLA_MCP_TOOLSETS` позволяет отдавать только часть наборов —
 для клиентов, которые загружают описания всех инструментов в контекст. Каждый инструмент, фильтры
 и соглашения — **[docs/tools.md](docs/tools.md)** (на английском).
 
@@ -115,7 +115,7 @@ flowchart LR
 | `analytics` | 10 | подсчёт, сумма и группировка веса, уникальные значения, поиск атрибутов, обзор UDA, QA-проверки, выделение |
 | `files` | 4 | массовая выгрузка деталей и IFC-объектов, запись UDA и создание деталей из файла |
 | `drawings` | 54 | список и проверки чертежей, снимок открытого чертежа, жизненный цикл и PDF, виды, размеры, марки, аннотации *(экспериментально)* |
-| `scripting` | 5 | поиск по справочнику API, проверка и запуск C#-скриптов |
+| `scripting` | 7 | поиск по справочнику API, проверка и запуск C#-скриптов, сессия доверия |
 | `visual` | 2 | `tekla_capture_view`, `tekla_render_schematic` *(бета)* |
 
 Если подходящего инструмента нет, ассистент идёт по лестнице, заложенной в сервер: сначала

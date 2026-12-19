@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Trust session for scripts: `tekla_open_trust_session` / `tekla_close_trust_session`, and
+  `trustSessionToken` on `tekla_run_csharp`. While a session opened at the user's request is valid
+  for the open model (same model path, same Tekla process, not expired — default 2 h, max 8 h), a
+  mutating script runs in ONE call: the server applies the policy and compiles, then executes,
+  returns `codeSha256` and logs the run in `%LOCALAPPDATA%\TeklaMcp\trust-sessions.log`. Refused
+  with a clear message after expiry, on another model or after a Tekla restart. Without a token the
+  check + `expectedSha256` contract is unchanged.
+
 - `tekla_create_parts_from_file`: row links — `id`, `weldTo` (add the part to another part's
   assembly) and `kind: cut` + `target` (boolean cut by a beam or plate body, removed after the cut;
   a page never ends just before a cut row); `replaceNames` deletes the parts with these exact names
