@@ -214,6 +214,15 @@ public sealed class ViewCaptureResult
     /// <summary>What differs between before and after, when something does.</summary>
     public List<string> ViewDifferences { get; set; } = new List<string>();
 
+    /// <summary>Differences that do not show on screen (e.g. an orthogonal camera moved along its line of sight).</summary>
+    public List<string> ViewNotes { get; set; } = new List<string>();
+
+    /// <summary>How many tries it took to put the camera back (0 = not needed).</summary>
+    public int CameraRestoreAttempts { get; set; }
+
+    /// <summary>How many tries it took for the zoom/rotation to show in the view (0 = none asked).</summary>
+    public int CameraApplyAttempts { get; set; }
+
     public string? Message { get; set; }
     public List<string> Warnings { get; set; } = new List<string>();
 

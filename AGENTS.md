@@ -591,9 +591,14 @@ before it is serialized.
 - **One call, everything restored (fork lot 2).** `box`, `hide`/`color` (families parsed and
   matched in `Core/Rendering/CaptureSetup`, one pass over the parts chain, per-family counts) and
   `clipPlane` are opt-in like zoom and highlight. The restore puts back, in order: temporary
-  states, clip plane, the ORIGINAL display type (whatever changed it), camera, numbers, temporary
+  states, clip plane, the ORIGINAL display type (whatever changed it), numbers, camera LAST
+  (read back and retried through `CaptureSetup.Retry` — kea.6 lost the location), temporary
   view, active view — then reads the view again and reports `viewIdentical`/`viewDifferences`
   (`CaptureSetup.Compare`). Keep that comparison: it is how a restore that did not restore shows.
+  An orthogonal camera moved only along its line of sight is a `viewNotes` entry, not a
+  difference — never hide a move ACROSS the line of sight that way. Framing (box/direction) is
+  also read back and re-applied while the camera has not changed (a temporary view still opening
+  undid the first zoom).
 - **Side effects are brief and restored.** Zoom (`ViewHandler.ZoomToBoundingBox`), rotation
   (`ViewCamera`), highlight (`ModelObjectVisualization`) and numbers (`GraphicsDrawer.DrawText`,
   active view only) happen only when the agent passes targets/direction, and `restore=true` (default)

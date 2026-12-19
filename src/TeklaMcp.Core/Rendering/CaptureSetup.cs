@@ -170,11 +170,16 @@ public static class CaptureSetup
     /// <summary>
     /// What differs between the state of a view before a capture and after its restore. Empty =
     /// identical within tolerance (0.5 mm on the camera location, 1e-3 on unit vectors, 0.1 % on
-    /// the zoom factor).
+    /// the zoom factor). Differences that cannot be seen go to the other overload's notes.
     /// </summary>
-    public static List<string> Compare(ViewStateSnapshot before, ViewStateSnapshot after)
+    public static List<string> Compare(ViewStateSnapshot before, ViewStateSnapshot after) =>
+        Compare(before, after, out _);
+
+    /// <summary>As <see cref="Compare(ViewStateSnapshot, ViewStateSnapshot)"/>, plus invisible differences as notes.</summary>
+    public static List<string> Compare(ViewStateSnapshot before, ViewStateSnapshot after, out List<string> notes)
     {
         var diffs = new List<string>();
+        notes = new List<string>();
         if (!string.Equals(before.DisplayType, after.DisplayType, StringComparison.Ordinal))
             diffs.Add("display type " + before.DisplayType + " → " + after.DisplayType);
         if (before.ClipPlanes != after.ClipPlanes)
@@ -185,22 +190,91 @@ public static class CaptureSetup
         var openAfter = string.Join("|", after.OpenViews.OrderBy(v => v, StringComparer.Ordinal));
         if (openBefore != openAfter)
             diffs.Add("open views [" + string.Join(", ", before.OpenViews) + "] → [" + string.Join(", ", after.OpenViews) + "]");
-
-        var a = before.Camera;
-        var b = after.Camera;
-        if ((a == null) != (b == null))
-            diffs.Add("camera " + (a == null ? "unreadable before" : "unreadable after"));
-        else if (a != null && b != null)
-        {
-            if (Distance(a.Location, b.Location) > 0.5) diffs.Add("camera location");
-            if (Distance(a.Direction, b.Direction) > 1e-3) diffs.Add("camera direction");
-            if (Distance(a.Up, b.Up) > 1e-3) diffs.Add("camera up vector");
-            var scale = Math.Max(Math.Abs(a.ZoomFactor), 1e-9);
-            if (Math.Abs(a.ZoomFactor - b.ZoomFactor) / scale > 1e-3) diffs.Add("zoom factor " + a.ZoomFactor + " → " + b.ZoomFactor);
-            if (Math.Abs(a.FieldOfView - b.FieldOfView) > 1e-3) diffs.Add("field of view");
-            if (a.Perspective != b.Perspective) diffs.Add("projection (perspective/orthogonal)");
-        }
+        diffs.AddRange(CompareCamera(before.Camera, after.Camera, notes));
         return diffs;
+    }
+
+    /// <summary>
+    /// Camera differences that change the picture. In an ORTHOGONAL view a move of the camera along
+    /// its own line of sight changes nothing on screen (Tekla may recompute it after a zoom), so it
+    /// is reported in <paramref name="notes"/> with its size, not as a difference; any move across
+    /// the line of sight, and any move of a perspective camera, is a difference.
+    /// </summary>
+    public static List<string> CompareCamera(ViewCameraInfo? a, ViewCameraInfo? b, List<string>? notes = null)
+    {
+        var diffs = new List<string>();
+        if ((a == null) != (b == null))
+        {
+            diffs.Add("camera " + (a == null ? "unreadable before" : "unreadable after"));
+            return diffs;
+        }
+        if (a == null || b == null) return diffs;
+
+        var dx = b.Location.X - a.Location.X;
+        var dy = b.Location.Y - a.Location.Y;
+        var dz = b.Location.Z - a.Location.Z;
+        var moved = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (moved > 0.5)
+        {
+            var dirLength = Math.Sqrt(a.Direction.X * a.Direction.X + a.Direction.Y * a.Direction.Y + a.Direction.Z * a.Direction.Z);
+            var along = dirLength < 1e-9 ? 0 : (dx * a.Direction.X + dy * a.Direction.Y + dz * a.Direction.Z) / dirLength;
+            var across = Math.Sqrt(Math.Max(0, moved * moved - along * along));
+            if (a.Perspective || b.Perspective || across > 0.5)
+                diffs.Add("camera location (moved " + Math.Round(moved) + " mm, " + Math.Round(across) +
+                          " mm across the line of sight)");
+            else
+                notes?.Add("camera moved " + Math.Round(along) + " mm along its line of sight only: invisible in an " +
+                           "orthogonal view (Tekla recomputes this distance after a zoom)");
+        }
+        if (Distance(a.Direction, b.Direction) > 1e-3) diffs.Add("camera direction");
+        if (Distance(a.Up, b.Up) > 1e-3) diffs.Add("camera up vector");
+        var scale = Math.Max(Math.Abs(a.ZoomFactor), 1e-9);
+        if (Math.Abs(a.ZoomFactor - b.ZoomFactor) / scale > 1e-3) diffs.Add("zoom factor " + a.ZoomFactor + " → " + b.ZoomFactor);
+        if (Math.Abs(a.FieldOfView - b.FieldOfView) > 1e-3) diffs.Add("field of view");
+        if (a.Perspective != b.Perspective) diffs.Add("projection (perspective/orthogonal)");
+        return diffs;
+    }
+
+    /// <summary>
+    /// Every camera difference, including a move along the line of sight that
+    /// <see cref="CompareCamera"/> keeps as a note: what a restore keeps retrying for.
+    /// </summary>
+    public static List<string> StrictCameraDifferences(ViewCameraInfo? a, ViewCameraInfo? b)
+    {
+        var notes = new List<string>();
+        var diffs = CompareCamera(a, b, notes);
+        if (notes.Count > 0) diffs.Add("camera location (along the line of sight)");
+        return diffs;
+    }
+
+    /// <summary>
+    /// Applies camera changes until a check passes: each attempt runs, then <paramref name="pause"/>
+    /// (Tekla applies view changes asynchronously), then <paramref name="read"/>. Used to put the
+    /// user's camera back exactly (check = no difference to the saved camera) and to make sure a
+    /// zoom took effect in a view Tekla is still opening. Never throws: a failing attempt counts.
+    /// </summary>
+    public static CameraRetryOutcome Retry(
+        IList<Func<bool>> attempts, Func<ViewCameraInfo?> read, Func<ViewCameraInfo?, List<string>> remaining, Action pause)
+    {
+        var outcome = new CameraRetryOutcome();
+        foreach (var attempt in attempts)
+        {
+            outcome.Attempts++;
+            try { attempt(); }
+            catch (Exception ex) { outcome.Errors.Add(ex.Message); }
+            pause();
+            ViewCameraInfo? now = null;
+            try { now = read(); }
+            catch (Exception ex) { outcome.Errors.Add(ex.Message); }
+            outcome.Remaining = remaining(now);
+            outcome.Last = now;
+            if (outcome.Remaining.Count == 0)
+            {
+                outcome.Reached = true;
+                break;
+            }
+        }
+        return outcome;
     }
 
     private static double Distance(Point3D p, Point3D q)
@@ -210,4 +284,14 @@ public static class CaptureSetup
         var dz = p.Z - q.Z;
         return Math.Sqrt(dx * dx + dy * dy + dz * dz);
     }
+}
+
+/// <summary>What <see cref="CaptureSetup.Retry"/> achieved.</summary>
+public sealed class CameraRetryOutcome
+{
+    public int Attempts { get; set; }
+    public bool Reached { get; set; }
+    public List<string> Remaining { get; set; } = new List<string>();
+    public List<string> Errors { get; set; } = new List<string>();
+    public ViewCameraInfo? Last { get; set; }
 }

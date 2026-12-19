@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tekla_capture_view` (kea.7): with `restore=true` after `box` or `direction`, the camera
+  location was not put back (`viewDifferences=["camera location"]`). The camera is now restored
+  last, read back and retried up to 3 times (`cameraRestoreAttempts`); a move only along the line
+  of sight of an orthogonal camera, invisible on screen, goes to `viewNotes`.
+- `tekla_capture_view` (kea.7): `temporaryView=true` ignored `box` (whole model, zoomFactor 71).
+  The temporary view is left to settle first, then box/direction are applied and re-applied while
+  the camera has not changed (`cameraApplyAttempts`).
+- `tekla_capture_view`: the description now says which side the clip plane removes (the side the
+  normal points to, verified live).
 - `tekla_capture_view`: a 3D view left in plane display after `direction=top` is switched back
   by the restore; `direction` on a plane view switches it to 3D for the capture instead of being
   ignored.

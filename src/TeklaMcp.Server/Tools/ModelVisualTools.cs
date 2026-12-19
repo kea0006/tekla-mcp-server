@@ -190,10 +190,12 @@ public static class ModelVisualTools
         "hide='name:VOLIGE; class:12; name:LIT*' hides part families (exact name or class, '*' wildcard); " +
         "color='name:ARBALETRIER=red; class:3=#0080FF' colours families (names: red green blue yellow orange magenta " +
         "cyan purple brown pink white black grey, or #RRGGBB); clipPlane='x,y,z,nx,ny,nz' cuts the view with a plane " +
-        "through the point with that normal (which side Tekla removes: check the picture, flip the normal if needed); " +
+        "through the point with that normal — Tekla REMOVES the side the normal points to and keeps the other " +
+        "(verified live); " +
         "direction on a PLANE view switches it to 3D for the capture. With restore=true everything is put back, " +
         "including the 3D/plane display type, and the answer compares the view before and after (viewIdentical, " +
-        "viewDifferences). Check families[].matched: a family that matched 0 parts was misspelled.\n" +
+        "viewDifferences; viewNotes lists moves that do not show, such as an orthogonal camera moved along its " +
+        "line of sight). Check families[].matched: a family that matched 0 parts was misspelled.\n" +
         "Only a view visible on screen can be captured (the active view, or tiled views). For a view hidden behind " +
         "another one pass viewName + activateView=true: it is brought forward for the capture and the previously " +
         "active view is made active again afterwards. temporaryView=true captures in a temporary 3D view copied from " +
@@ -227,7 +229,7 @@ public static class ModelVisualTools
         [Description("Part families to colour: 'name:ARBALETRIER=red; class:3=#0080FF'. A part in a hide family is not coloured.")]
         string? color = null,
         [Description("Clip plane for the capture: 'x,y,z,nx,ny,nz' = a point on the plane (global mm) and its normal. " +
-                     "Removed afterwards with restore=true.")]
+                     "Tekla removes the side the normal points to and keeps the other. Removed afterwards with restore=true.")]
         string? clipPlane = null,
         [Description("With viewName: bring that view forward first when another view covers it; the previously active " +
                      "view is re-activated afterwards (with restore=true). Default false.")]

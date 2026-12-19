@@ -151,4 +151,124 @@ public class CaptureSetupTests
         Assert.True(plain.Captured && empty.Captured);
         Assert.NotEqual(plain.Image!.Bytes, empty.Image!.Bytes);
     }
+
+    // ---- kea.7: camera restore (defect 1) and temporary-view framing (defect 2) ----
+
+    private static ViewCameraInfo Cam(double x, double y, double z, double zoom = 71, bool perspective = false) => new ViewCameraInfo
+    {
+        Location = new Point3D(x, y, z),
+        Direction = new Point3D(0, 0, -1),
+        Up = new Point3D(0, 1, 0),
+        ZoomFactor = zoom,
+        Perspective = perspective,
+    };
+
+    [Fact]
+    public void Orthogonal_camera_moved_along_its_line_of_sight_is_a_note_not_a_difference()
+    {
+        var notes = new List<string>();
+        var diffs = CaptureSetup.CompareCamera(Cam(-7847, 1477, 27396), Cam(-7847, 1477, 26846), notes);
+        Assert.Empty(diffs);
+        Assert.Contains(notes, n => n.Contains("550 mm along its line of sight"));
+        Assert.Contains("camera location (along the line of sight)",
+            CaptureSetup.StrictCameraDifferences(Cam(-7847, 1477, 27396), Cam(-7847, 1477, 26846)));
+    }
+
+    [Fact]
+    public void Camera_moved_across_the_line_of_sight_is_a_difference()
+    {
+        // Kamel's kea.6 report: the location went from (-7847, 1477, 27396) to (-23411, -15062, 26846).
+        var notes = new List<string>();
+        var diffs = CaptureSetup.CompareCamera(Cam(-7847, 1477, 27396), Cam(-23411, -15062, 26846), notes);
+        Assert.Contains(diffs, d => d.StartsWith("camera location") && d.Contains("across the line of sight"));
+        Assert.Empty(notes);
+    }
+
+    [Fact]
+    public void Perspective_camera_moved_along_its_line_of_sight_is_a_difference()
+    {
+        var diffs = CaptureSetup.CompareCamera(Cam(0, 0, 1000, perspective: true), Cam(0, 0, 500, perspective: true));
+        Assert.Contains(diffs, d => d.StartsWith("camera location"));
+    }
+
+    /// <summary>A stand-in for Tekla's camera: the first N Modify calls keep the location it computed itself.</summary>
+    private sealed class FakeCamera
+    {
+        public ViewCameraInfo Current = Cam(-23411, -15062, 26846, zoom: 40);
+        public int IgnoreLocationTimes;
+        public int IgnoreEverythingTimes;
+        public int Calls;
+
+        public bool Apply(ViewCameraInfo target)
+        {
+            Calls++;
+            if (IgnoreEverythingTimes-- > 0) return true;
+            var location = IgnoreLocationTimes-- > 0 ? Current.Location : target.Location;
+            Current = new ViewCameraInfo
+            {
+                Location = location, Direction = target.Direction, Up = target.Up,
+                ZoomFactor = target.ZoomFactor, FieldOfView = target.FieldOfView, Perspective = target.Perspective,
+            };
+            return true;
+        }
+    }
+
+    [Fact]
+    public void Camera_restore_is_checked_and_retried_until_the_location_is_back()
+    {
+        var saved = Cam(-7847, 1477, 27396);
+        var tekla = new FakeCamera { IgnoreLocationTimes = 1 };
+        var outcome = CaptureSetup.Retry(
+            new List<Func<bool>> { () => tekla.Apply(saved), () => tekla.Apply(saved), () => tekla.Apply(saved) },
+            () => tekla.Current,
+            now => CaptureSetup.StrictCameraDifferences(saved, now),
+            () => { });
+        Assert.True(outcome.Reached);
+        Assert.Equal(2, outcome.Attempts);
+        Assert.Empty(CaptureSetup.CompareCamera(saved, tekla.Current));
+    }
+
+    [Fact]
+    public void Camera_restore_reports_what_is_still_different_after_the_last_try()
+    {
+        var saved = Cam(-7847, 1477, 27396);
+        var tekla = new FakeCamera { IgnoreLocationTimes = 10 };
+        var outcome = CaptureSetup.Retry(
+            new List<Func<bool>> { () => tekla.Apply(saved), () => tekla.Apply(saved), () => throw new InvalidOperationException("remoting") },
+            () => tekla.Current,
+            now => CaptureSetup.StrictCameraDifferences(saved, now),
+            () => { });
+        Assert.False(outcome.Reached);
+        Assert.Equal(3, outcome.Attempts);
+        Assert.Contains("remoting", outcome.Errors);
+        Assert.Contains(outcome.Remaining, d => d.StartsWith("camera location"));
+    }
+
+    [Fact]
+    public void Framing_of_a_view_still_opening_is_applied_again_until_the_camera_changes()
+    {
+        // kea.6: a temporary view kept zoomFactor 71 because Tekla's own fit ran after our zoom.
+        var before = Cam(0, 0, 50000, zoom: 71);
+        var framed = Cam(15000, 10000, 50000, zoom: 9);
+        var tekla = new FakeCamera { Current = before, IgnoreEverythingTimes = 1 };
+        var outcome = CaptureSetup.Retry(
+            new List<Func<bool>> { () => tekla.Apply(framed), () => tekla.Apply(framed), () => tekla.Apply(framed) },
+            () => tekla.Current,
+            now => CaptureSetup.CompareCamera(before, now).Count == 0 ? new List<string> { "camera unchanged" } : new List<string>(),
+            () => { });
+        Assert.True(outcome.Reached);
+        Assert.Equal(2, outcome.Attempts);
+        Assert.Equal(9, tekla.Current.ZoomFactor);
+    }
+
+    [Fact]
+    public void Mock_temporary_view_is_framed_on_the_box()
+    {
+        var mock = new MockTeklaModelService();
+        Assert.True(SchematicSceneTools.TryParseBox("-500,-500,-500, 3000,3000,4000", out var box, out _));
+        var whole = mock.CaptureView(new ViewCaptureRequest { Format = "png", TemporaryView = true });
+        var framed = mock.CaptureView(new ViewCaptureRequest { Format = "png", TemporaryView = true, Box = box });
+        Assert.True(whole.Captured && framed.Captured, framed.Message);
+        Assert.NotEqual(whole.Image!.Bytes, framed.Image!.Bytes);
+    }
 }

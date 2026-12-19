@@ -347,8 +347,20 @@ One-call capture (fork lot 2, 2026-12-19) — compiled against 2021 and 2026, **
 - `ModelObjectVisualization.SetTransparency(List<Identifier>, TemporaryTransparency.HIDDEN)` hides
   families; it "restores permanent representation settings" of the objects it touches, so hiding
   runs before colouring. `ClearAllTemporaryStates()` undoes both.
-- `ClipPlane { View, Location, UpVector }.Insert()` / `Delete()` — the view must be visible. Which
-  side of `UpVector` Tekla removes is undocumented: to be confirmed on the first live capture.
+- `ClipPlane { View, Location, UpVector }.Insert()` / `Delete()` — the view must be visible.
+  ✅ **verified live (Kamel, model 91266 V5, kea.6, 2026-12-19): Tekla removes the side `UpVector`
+  points to** and keeps the other; the plane is removed by the restore.
+- ⚠️ **Camera location after a zoom (field report, kea.6):** after `ZoomToBoundingBox`/a rotation,
+  `ViewCamera.Modify()` with the saved camera put direction, up and zoom back but NOT the location
+  (from (−7847, 1477, 27396) to (−23411, −15062, 26846)). Since kea.7 the camera is restored LAST
+  (after display type and redraw), read back and retried (full camera; direction/up/zoom then the
+  location; full again after a longer pause). A remaining move only along the line of sight of an
+  orthogonal camera does not change the picture: it is reported in `viewNotes`, not as a
+  difference. Hypothesis to confirm live: Tekla recomputes the eye distance itself.
+- ⚠️ **Temporary view ignored `box` (field report, kea.6):** the view stayed at zoomFactor 71, whole
+  model. Tekla fits a freshly opened view asynchronously, after our zoom. Since kea.7 the capture
+  waits for the new view to settle, then applies box/direction, reads the camera back and applies
+  again (up to 3 tries, `cameraApplyAttempts`) while it is still the camera from before.
 - `View.DisplayType` (`DISPLAY_3D` / `DISPLAY_VIEW_PLANE`) + `View.Modify()` switch a plane view to 3D
   for a `direction`, and put the ORIGINAL type back in the restore whatever changed it — field
   report: after `direction=top` the user's "3D" view stayed a plane view and every later call

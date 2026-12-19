@@ -83,6 +83,8 @@ public sealed partial class TeklaModelService
         public TSMUI.View? View;
         public TSMUI.ViewCamera? Camera;
         public CameraState? Saved;
+        /// <summary>The same camera as read back by ReadCamera: what the restore must reach again.</summary>
+        public ViewCameraInfo? SavedInfo;
         public bool Ghosted;
         public TSMUI.View.DisplayOrientationType? OriginalDisplayType;
         public TSMUI.ClipPlane? ClipPlane;
@@ -158,6 +160,9 @@ public sealed partial class TeklaModelService
             {
                 var baseView = namedView ?? activeView ?? views[0];
                 if (!OpenTemporaryView(baseView, session, result, out view, out viewWindow)) return;
+                // Tekla fits a freshly opened view to its work area asynchronously; a zoom sent before
+                // that lands is undone (field report, kea.6: box ignored, zoomFactor 71). Let it settle.
+                TeklaWindowCapture.CaptureSettled(viewWindow.Surface, null, 3000, 300, out _, out _, out _)?.Dispose();
             }
             else if (namedView == null)
             {
@@ -256,8 +261,15 @@ public sealed partial class TeklaModelService
                 catch { /* the display type is then not restored; the comparison says so */ }
 
                 session.Camera = new TSMUI.ViewCamera { View = view };
-                if (session.Camera.Select()) session.Saved = CameraState.From(session.Camera);
-                else result.Warnings.Add("The view camera could not be read; it cannot be restored if it changes.");
+                if (session.Camera.Select())
+                {
+                    session.Saved = CameraState.From(session.Camera);
+                    session.SavedInfo = ReadCamera(view);
+                }
+                else
+                {
+                    result.Warnings.Add("The view camera could not be read; it cannot be restored if it changes.");
+                }
             }
 
             if (projection != null && view != null && session.Camera != null)
@@ -271,15 +283,8 @@ public sealed partial class TeklaModelService
                     else result.Warnings.Add("'" + view.Name + "' is a plane view and Tekla refused to switch it to 3D, so " +
                                              "direction was ignored.");
                 }
-                if (view.DisplayType == TSMUI.View.DisplayOrientationType.DISPLAY_3D)
-                {
-                    if (result.DisplayTypeChanged) session.Camera.Select();
-                    // TODO(windows): verify that Modify() keeps the target in view after a rotation.
-                    session.Camera.DirectionVector = new TSG.Vector(projection.Forward.X, projection.Forward.Y, projection.Forward.Z);
-                    session.Camera.UpVector = new TSG.Vector(projection.Up.X, projection.Up.Y, projection.Up.Z);
-                    if (session.Camera.Modify()) result.CameraChanged = true;
-                    else result.Warnings.Add("Tekla refused the camera rotation (ViewCamera.Modify returned false).");
-                }
+                if (view.DisplayType == TSMUI.View.DisplayOrientationType.DISPLAY_3D && result.DisplayTypeChanged)
+                    session.Camera.Select();
             }
 
             Box3D? zoomBox = request.Box;
@@ -297,14 +302,55 @@ public sealed partial class TeklaModelService
                     result.Warnings.Add("None of the targets has readable geometry, so the view was not zoomed.");
                 }
             }
-            if (zoomBox == null && result.CameraChanged && view?.WorkArea != null)
-                zoomBox = new Box3D(ToPoint3D(view.WorkArea.MinPoint), ToPoint3D(view.WorkArea.MaxPoint));
-            if (zoomBox != null && view != null)
+
+            var rotate = projection != null && view != null && session.Camera != null &&
+                         view.DisplayType == TSMUI.View.DisplayOrientationType.DISPLAY_3D;
+            if (view != null && (rotate || zoomBox != null))
             {
-                if (TSMUI.ViewHandler.ZoomToBoundingBox(view, new TSG.AABB(ToPoint(zoomBox.Min), ToPoint(zoomBox.Max))))
-                    result.CameraChanged = true;
-                else
-                    result.Warnings.Add("Tekla refused ZoomToBoundingBox.");
+                var framingWarnings = new List<string>();
+                bool ApplyFraming()
+                {
+                    framingWarnings.Clear();
+                    var rotated = false;
+                    if (rotate)
+                    {
+                        var camera = new TSMUI.ViewCamera { View = view };
+                        camera.Select();
+                        // TODO(windows): verify that Modify() keeps the target in view after a rotation.
+                        camera.DirectionVector = new TSG.Vector(projection!.Forward.X, projection.Forward.Y, projection.Forward.Z);
+                        camera.UpVector = new TSG.Vector(projection.Up.X, projection.Up.Y, projection.Up.Z);
+                        rotated = camera.Modify();
+                        if (rotated) result.CameraChanged = true;
+                        else framingWarnings.Add("Tekla refused the camera rotation (ViewCamera.Modify returned false).");
+                    }
+                    var box = zoomBox;
+                    if (box == null && rotated && view.WorkArea != null)
+                        box = new Box3D(ToPoint3D(view.WorkArea.MinPoint), ToPoint3D(view.WorkArea.MaxPoint));
+                    if (box != null)
+                    {
+                        if (TSMUI.ViewHandler.ZoomToBoundingBox(view, new TSG.AABB(ToPoint(box.Min), ToPoint(box.Max))))
+                            result.CameraChanged = true;
+                        else
+                            framingWarnings.Add("Tekla refused ZoomToBoundingBox.");
+                    }
+                    return true;
+                }
+
+                // Apply, read the camera back, and apply again while it still shows the camera from
+                // before (a view Tekla is still opening undoes an early zoom).
+                var framing = CaptureSetup.Retry(
+                    new List<Func<bool>> { ApplyFraming, ApplyFraming, ApplyFraming },
+                    () => ReadCamera(view),
+                    now => session.SavedInfo != null && now != null &&
+                           CaptureSetup.CompareCamera(session.SavedInfo, now).Count == 0
+                        ? new List<string> { "camera unchanged" }
+                        : new List<string>(),
+                    () => System.Threading.Thread.Sleep(300));
+                result.CameraApplyAttempts = framing.Attempts;
+                result.Warnings.AddRange(framingWarnings);
+                if (!framing.Reached)
+                    result.Warnings.Add("The camera did not change after " + framing.Attempts + " tries of zoom/rotation: " +
+                                        "the view may already have been framed that way, or Tekla ignored the change.");
             }
 
             if (targets.Count > 0 && request.Highlight && request.GhostOthers)
@@ -429,7 +475,8 @@ public sealed partial class TeklaModelService
                 try
                 {
                     result.ViewStateAfter = ReadViewState(userView, session.ModelPath);
-                    result.ViewDifferences = CaptureSetup.Compare(result.ViewStateBefore, result.ViewStateAfter);
+                    result.ViewDifferences = CaptureSetup.Compare(result.ViewStateBefore, result.ViewStateAfter, out var viewNotes);
+                    result.ViewNotes = viewNotes;
                     result.ViewIdentical = result.ViewDifferences.Count == 0;
                     if (result.ViewIdentical == false)
                         result.Warnings.Add("The view was not put back exactly: " + string.Join("; ", result.ViewDifferences) + ".");
@@ -658,28 +705,99 @@ public sealed partial class TeklaModelService
             catch (Exception ex) { result.Warnings.Add("Could not restore the display type: " + ErrorText.Flatten(ex)); }
         }
 
-        if (session.TemporaryView == null && (result.CameraChanged || result.DisplayTypeChanged) &&
-            session.Camera != null && session.Saved != null)
-        {
-            try
-            {
-                session.Saved.ApplyTo(session.Camera);
-                result.CameraRestored = session.Camera.Modify();
-                if (!result.CameraRestored) result.Warnings.Add("Tekla refused to restore the camera (ViewCamera.Modify returned false).");
-            }
-            catch (Exception ex)
-            {
-                result.Warnings.Add("Could not restore the camera: " + ErrorText.Flatten(ex));
-            }
-        }
         if (result.LabelsDrawn && view != null && session.TemporaryView == null)
         {
             try { result.LabelsCleared = TSMUI.ViewHandler.RedrawView(view); }
             catch (Exception ex) { result.Warnings.Add("Could not redraw the view to remove the numbers: " + ErrorText.Flatten(ex)); }
         }
 
+        // The camera goes back LAST: a display-type switch or a redraw can move it again (field
+        // report, kea.6: direction/up/zoom were back but the location was not).
+        if (session.TemporaryView == null && (result.CameraChanged || result.DisplayTypeChanged) &&
+            view != null && session.Saved != null)
+            RestoreCamera(view, session, result);
+
         if (session.TemporaryView != null) CloseTemporaryView(session, result);
         else if (result.ViewActivated) ReactivatePreviousView(session, result, onlyIfChanged: false);
+    }
+
+    /// <summary>
+    /// Puts the saved camera back and reads it again; while it still differs, tries again (full
+    /// camera; direction/up/zoom first then the location; full camera after a longer pause).
+    /// A remaining move along the line of sight of an orthogonal camera does not change the
+    /// picture: it is retried, then reported as a note, not as a failed restore.
+    /// </summary>
+    private static void RestoreCamera(TSMUI.View view, CaptureSession session, ViewCaptureResult result)
+    {
+        var saved = session.Saved!;
+        var pauseMs = 300;
+        bool Full()
+        {
+            var camera = new TSMUI.ViewCamera { View = view };
+            camera.Select();
+            saved.ApplyTo(camera);
+            return camera.Modify();
+        }
+        bool Split()
+        {
+            var camera = new TSMUI.ViewCamera { View = view };
+            camera.Select();
+            camera.DirectionVector = new TSG.Vector(saved.Direction);
+            camera.UpVector = new TSG.Vector(saved.Up);
+            camera.ZoomFactor = saved.ZoomFactor;
+            camera.FieldOfView = saved.FieldOfView;
+            var first = camera.Modify();
+            System.Threading.Thread.Sleep(200);
+            camera = new TSMUI.ViewCamera { View = view };
+            camera.Select();
+            camera.Location = new TSG.Point(saved.Location);
+            return camera.Modify() && first;
+        }
+        bool FullAfterWait()
+        {
+            pauseMs = 800;
+            System.Threading.Thread.Sleep(500);
+            return Full();
+        }
+
+        var refused = 0;
+        Func<bool> Counted(Func<bool> attempt) => () =>
+        {
+            var ok = attempt();
+            if (!ok) refused++;
+            return ok;
+        };
+
+        if (session.SavedInfo == null)
+        {
+            // Nothing to verify against: one plain restore, as before.
+            try
+            {
+                result.CameraRestoreAttempts = 1;
+                result.CameraRestored = Full();
+                if (!result.CameraRestored) result.Warnings.Add("Tekla refused to restore the camera (ViewCamera.Modify returned false).");
+            }
+            catch (Exception ex) { result.Warnings.Add("Could not restore the camera: " + ErrorText.Flatten(ex)); }
+            return;
+        }
+
+        var outcome = CaptureSetup.Retry(
+            new List<Func<bool>> { Counted(Full), Counted(Split), Counted(FullAfterWait) },
+            () => ReadCamera(view),
+            now => CaptureSetup.StrictCameraDifferences(session.SavedInfo, now),
+            () => System.Threading.Thread.Sleep(pauseMs));
+        result.CameraRestoreAttempts = outcome.Attempts;
+        var visible = CaptureSetup.CompareCamera(session.SavedInfo, outcome.Last);
+        result.CameraRestored = visible.Count == 0;
+        if (outcome.Errors.Count > 0)
+            result.Warnings.Add("Camera restore: " + string.Join("; ", outcome.Errors.Distinct()));
+        if (refused > 0)
+            result.Warnings.Add("Tekla refused " + refused + " of " + outcome.Attempts + " camera restore tries (ViewCamera.Modify returned false).");
+        if (!result.CameraRestored)
+            result.Warnings.Add("The camera is not back as it was after " + outcome.Attempts + " tries: " + string.Join(", ", visible) + ".");
+        else if (!outcome.Reached)
+            result.Warnings.Add("The camera is back except for a move along its line of sight, which an orthogonal view does not show " +
+                                "(Tekla kept recomputing it after " + outcome.Attempts + " tries).");
     }
 
     private sealed class FamilyMatches
