@@ -717,6 +717,33 @@ tube, `RU` round bar, `I`, `B` plate/flat, …), `PROFILE.DIAMETER` (O51X3.5 →
 PolyBeam: a bent D30 anchor reports `HEIGHT = 2655.98` (and `WIDTH = 30`). Use the `PROFILE.*`
 properties for section sizes.
 
+## Structure work and fast reference reads (fork lots 3 and 4) — not yet verified live
+
+All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFileExchangeService.cs`.
+
+- **Section** — `Solid.IntersectAllFaces(p1, p2, p3)` on each part whose solid box straddles the
+  plane; the first polygon of each face set is taken as the outer loop. A field script measured
+  0.5–0.7 s for ~1900 parts.
+- **Shift** — `Operation.MoveObject(ModelObject, Vector)` for moved parts, fittings/cuts and bolt
+  groups; stretched beams get a new start/end point and `Modify()`. A single-part bolt group
+  FOLLOWS its part on MoveObject (moving it again put 32 hole groups 200 mm too high — field
+  report); a multi-part group does not and is moved explicitly. Fixed parts get a `GetSolid` box
+  (capped at 2000) so a stretched column keeps the end that touches them.
+- **Bolts** — a bolt group is created perpendicular to the CURRENT work plane, so the backend sets a
+  `TransformationPlane(origin, x, y)` built from the positions, inserts a `BoltXYList` from (0,0,0)
+  to (1000,0,0) with zero offsets, reads `BoltPositions` back in global, and corrects a uniform
+  offset once (a `BoltArray` once came out ~32 mm off for no known reason). Washer mapping assumed:
+  `Washer1` under the head, `Washer2`/`Washer3` and `Nut1`/`Nut2` on the nut side.
+- **Arc offset** — `ContourPoint.SetPoint` keeps the chamfer (arc point) of each PolyBeam point.
+- **Reference fast path** — one `GetAllReportProperties` per object (NAME + `BOUNDING_BOX_*`);
+  entity and name come from the IFC file mapped with
+  `GetReferenceModelObjectGuidsByExternalGuids`, its order checked on 3 samples with
+  `GetReferenceModelObjectByExternalGuid` (a mismatch disables the IFC lookup with a message).
+- **Reference placement** — `ReferenceModel(file, position, scale)` + `Insert`/`Modify` on a worker
+  thread (`ReferenceJobStore`); `Rotation` is obsolete and written under `#pragma warning disable
+  CS0618`, `Title` through reflection (absent in 2021). Whether Insert on a worker thread behaves
+  like on the call thread is unverified.
+
 ## Windows build environment
 
 - Windows x64; Tekla Structures installed and running with a model open.

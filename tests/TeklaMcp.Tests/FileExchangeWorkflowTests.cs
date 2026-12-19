@@ -245,6 +245,7 @@ public class FileExchangeWorkflowTests : IDisposable
         {
             Path = PathFor("kmd-beams.jsonl"),
             EntityFilter = { "IFCBEAM", "IFCCOLUMN" },
+            Details = true,
         });
 
         Assert.True(filtered.Written < all.Written);

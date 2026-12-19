@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (capture in a temporary 3D view deleted afterwards, experimental). `restore=true` now also puts
   back the hidden parts, the clip plane, the display type and the active view, and the answer
   compares the view before and after (`viewIdentical`, `viewDifferences`).
+- Structure work (fork lot 3): `tekla_section_by_plane` (contours in plane coordinates, JSON/DXF
+  file or answer, optional PNG; plane by point + normal or by grid line), `tekla_shift_structure`
+  (move with fixed and stretched parts; single-part bolt groups follow their part and are not moved
+  twice; weight and bolt check after apply), `tekla_clearance` (gap by rays from group A to group
+  B), `tekla_create_bolt_group` (bolt group from global positions and axis, positions read back,
+  a uniform offset corrected once, explicit washers/nuts), `tekla_offset_curved_beam` (concentric
+  offset of a 3-point arc PolyBeam). `.dxf` joins the exchange extensions.
+- Reference models (fork lot 4): `tekla_export_reference_objects_file` is fast by default (box from
+  report properties, IFC entity and name from one pass over the IFC file) and takes `region`;
+  `details=true` keeps the old full mapping. `tekla_list_reference_models`,
+  `tekla_place_reference_model` (background insert/move, polled with
+  `tekla_get_reference_model_job`).
+- `tekla_capture_view` warns when the zoom obtained differs from the zoom that frames `box`
+  (`expectedZoomFactor`, `obtainedZoomFactor`); known on temporary views.
 
 ### Fixed
 

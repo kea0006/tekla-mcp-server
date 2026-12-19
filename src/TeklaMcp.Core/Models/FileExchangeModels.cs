@@ -275,4 +275,17 @@ public sealed class ReferenceExportRequest
     /// for what it can and cannot bound.
     /// </summary>
     public double? MaxSeconds { get; set; }
+
+    /// <summary>
+    /// Keep only objects whose bounding box meets this global box (mm). Objects without a box are
+    /// left out and counted in the message.
+    /// </summary>
+    public Box3D? Region { get; set; }
+
+    /// <summary>
+    /// false (default, lot 4): the fast path — one report-property call per object for its box,
+    /// IFC type and name from one pass over the IFC file. true: the old full mapping (custom
+    /// attributes, IFC placements), tens of seconds for a handful of objects on a big IFC.
+    /// </summary>
+    public bool Details { get; set; }
 }

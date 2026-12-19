@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Ifc;
 using TeklaMcp.Core.FileExchange;
 using TeklaMcp.Core.Models;
 using TS = Tekla.Structures;
@@ -312,6 +313,13 @@ public sealed partial class TeklaModelService
                 .Select(e => e.Trim()),
             StringComparer.OrdinalIgnoreCase);
 
+        if (!request.Details && !request.IncludeFaceAabb)
+        {
+            foreach (var fast in StreamReferenceRowsFast(model, request, entityFilter, skip, state))
+                yield return fast;
+            yield break;
+        }
+
         // OFF by default. Field report (Tekla 2021, model 3155, 2026-08-13): running the
         // internal face query across an IFC overlay pegged a core inside Tekla and left the UI
         // unresponsive; killing this process did NOT release it, because the work had already
@@ -359,6 +367,7 @@ public sealed partial class TeklaModelService
             }
 
             if (entityFilter.Count > 0 && !entityFilter.Contains(info.Entity ?? "")) continue;
+            if (request.Region != null && !ReferenceRegion.Meets(info, request.Region)) continue;
 
             // An AABB spanned by a truncated face set is too SMALL — never pass it off as exact.
             if (info.Truncated && string.Equals(info.AabbSource, "tekla-faces", StringComparison.Ordinal))
@@ -367,6 +376,183 @@ public sealed partial class TeklaModelService
             ExportRowBuilder.BuildReferenceRow(info, row);
             yield return row;
         }
+    }
+
+    // ------------------------------------------------------------ fast reference path ----
+
+    private sealed class IfcLookup
+    {
+        public Dictionary<string, IfcEntityIndex.Entry> ByTeklaGuid = new Dictionary<string, IfcEntityIndex.Entry>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> ExternalByTeklaGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public string Note = "";
+    }
+
+    /// <summary>IFC lookups per reference model and file version, so paging does not reread a 700 MB file.</summary>
+    private static readonly Dictionary<string, IfcLookup> IfcLookups = new Dictionary<string, IfcLookup>(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly ArrayList BoxNames = new ArrayList
+    {
+        "BOUNDING_BOX_MIN_X", "BOUNDING_BOX_MIN_Y", "BOUNDING_BOX_MIN_Z",
+        "BOUNDING_BOX_MAX_X", "BOUNDING_BOX_MAX_Y", "BOUNDING_BOX_MAX_Z",
+    };
+
+    /// <summary>
+    /// Lot 4 fast path: per object ONE report-property call (the six BOUNDING_BOX_* values and
+    /// NAME), the IFC type and name from one pass over the IFC file joined through
+    /// <c>ReferenceModel.GetReferenceModelObjectGuidsByExternalGuids</c>. The full mapping
+    /// (custom attributes, IFC placements per object) took 53.5 s for 6 objects on the field IFC.
+    /// </summary>
+    private static IEnumerable<DataRow> StreamReferenceRowsFast(
+        TSM.Model model, ReferenceExportRequest request, HashSet<string> entityFilter, long skip, ExportScanState state)
+    {
+        var models = new List<TSM.ReferenceModel>();
+        var single = FindReferenceModel(model, request, out var lookupError);
+        if (lookupError != null)
+        {
+            state.Message = Aggregation.Append(state.Message, lookupError);
+            yield break;
+        }
+        if (single != null) models.Add(single);
+        else
+            models.AddRange(Drain(model.GetModelObjectSelector().GetAllObjectsWithType(TSM.ModelObject.ModelObjectEnum.REFERENCE_MODEL))
+                .OfType<TSM.ReferenceModel>());
+
+        var row = new DataRow();
+        long skipped = 0;
+        var noBox = 0;
+        foreach (var referenceModel in models)
+        {
+            var lookup = GetIfcLookup(referenceModel);
+            if (lookup.Note.Length > 0) state.Message = Aggregation.Append(state.Message, lookup.Note);
+            var title = referenceModel.GetType().GetProperty("Title")?.GetValue(referenceModel, null) as string
+                        ?? System.IO.Path.GetFileNameWithoutExtension(referenceModel.Filename ?? "") ?? "";
+            foreach (var mo in Drain(referenceModel.GetChildren()))
+            {
+                if (skipped < skip) { skipped++; continue; }
+                if (request.MaxObjects is int cap && cap > 0 && state.ScannedObjects >= cap)
+                {
+                    state.StoppedEarly = true;
+                    yield break;
+                }
+                if (state.StopIfOutOfTime()) yield break;
+                state.ScannedObjects++;
+                if (!(mo is TSM.ReferenceModelObject reference)) continue;
+
+                var info = new ReferenceGeometryInfo
+                {
+                    Id = reference.Identifier.ID,
+                    Guid = ModelGuid(reference),
+                    ReferenceModelTitle = title,
+                    ReferenceModelFile = referenceModel.Filename ?? "",
+                };
+                var values = new Hashtable();
+                try
+                {
+                    // TODO(windows): one GetAllReportProperties call per object (the field script read
+                    // BOUNDING_BOX_* on 14 963 objects in 5.1 s with single calls).
+                    reference.GetAllReportProperties(new ArrayList { "NAME" }, BoxNames, new ArrayList(), ref values);
+                }
+                catch (Exception ex)
+                {
+                    state.Message = Aggregation.Append(state.Message, "Object " + info.Id + ": " + ErrorText.Flatten(ex));
+                }
+                if (values.Count >= 6 && BoxNames.Cast<string>().All(n => values[n] is double))
+                {
+                    info.MinX = Math.Round((double)values["BOUNDING_BOX_MIN_X"], 1);
+                    info.MinY = Math.Round((double)values["BOUNDING_BOX_MIN_Y"], 1);
+                    info.MinZ = Math.Round((double)values["BOUNDING_BOX_MIN_Z"], 1);
+                    info.MaxX = Math.Round((double)values["BOUNDING_BOX_MAX_X"], 1);
+                    info.MaxY = Math.Round((double)values["BOUNDING_BOX_MAX_Y"], 1);
+                    info.MaxZ = Math.Round((double)values["BOUNDING_BOX_MAX_Z"], 1);
+                    info.AabbSource = "tekla-report-bbox";
+                }
+                else
+                {
+                    noBox++;
+                }
+                if (lookup.ByTeklaGuid.TryGetValue(info.Guid, out var entry))
+                {
+                    info.Entity = entry.Entity;
+                    info.Name = entry.Name ?? "";
+                }
+                if (lookup.ExternalByTeklaGuid.TryGetValue(info.Guid, out var external)) info.ExternalGuid = external;
+                if (string.IsNullOrWhiteSpace(info.Name) && values["NAME"] is string reportName) info.Name = reportName;
+
+                if (entityFilter.Count > 0 && !entityFilter.Contains(info.Entity ?? "")) continue;
+                if (request.Region != null && !ReferenceRegion.Meets(info, request.Region)) continue;
+                ExportRowBuilder.BuildReferenceRow(info, row);
+                yield return row;
+            }
+        }
+        if (noBox > 0)
+            state.Message = Aggregation.Append(state.Message, noBox + " object(s) had no BOUNDING_BOX_* report values" +
+                                               (request.Region != null ? " and were left out by the region filter." : "."));
+    }
+
+    private static IfcLookup GetIfcLookup(TSM.ReferenceModel referenceModel)
+    {
+        string? file = null;
+        try { file = referenceModel.ActiveFilePath; } catch { /* older revisions */ }
+        if (string.IsNullOrWhiteSpace(file) || !System.IO.File.Exists(file)) file = referenceModel.Filename;
+        if (string.IsNullOrWhiteSpace(file) || !System.IO.File.Exists(file))
+            return new IfcLookup { Note = "IFC type/name: the file of reference model " + referenceModel.Identifier.ID + " was not found on this PC." };
+        if (!file!.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase))
+            return new IfcLookup { Note = "IFC type/name: only a plain .ifc file is read (got " + System.IO.Path.GetFileName(file) + ")." };
+        var stamp = new System.IO.FileInfo(file);
+        var key = referenceModel.Identifier.ID + "|" + file + "|" + stamp.Length + "|" + stamp.LastWriteTimeUtc.Ticks;
+        lock (IfcLookups)
+        {
+            if (IfcLookups.TryGetValue(key, out var cached)) return cached;
+        }
+
+        var lookup = new IfcLookup();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var index = IfcEntityIndex.Read(file);
+            var externals = index.Guids.ToList();
+            // TODO(windows): the order of the answer is assumed to follow the request; checked on samples below.
+            var mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(externals);
+            var aligned = mapped != null && mapped.Count == externals.Count && SamplesAgree(referenceModel, externals, mapped);
+            if (aligned)
+            {
+                for (var i = 0; i < externals.Count; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(mapped![i]) || !index.TryGet(externals[i], out var entry)) continue;
+                    var teklaGuid = mapped[i].Trim().Trim('{', '}');
+                    lookup.ByTeklaGuid[teklaGuid] = entry;
+                    lookup.ExternalByTeklaGuid[teklaGuid] = externals[i];
+                }
+                lookup.Note = "IFC type/name read from " + System.IO.Path.GetFileName(file) + " (" + index.Count + " IFC objects, " +
+                              Math.Round(clock.Elapsed.TotalSeconds, 1) + " s, cached for later pages).";
+            }
+            else
+            {
+                lookup.Note = "IFC type/name: Tekla's external-GUID mapping did not line up with the file (" +
+                              (mapped?.Count ?? 0) + " answers for " + externals.Count + " GUIDs) — types and names left empty. " +
+                              "details=true reads them per object (slow).";
+            }
+        }
+        catch (Exception ex)
+        {
+            lookup.Note = "IFC type/name: reading " + System.IO.Path.GetFileName(file) + " failed: " + ErrorText.Flatten(ex);
+        }
+        lock (IfcLookups) IfcLookups[key] = lookup;
+        return lookup;
+    }
+
+    private static bool SamplesAgree(TSM.ReferenceModel referenceModel, List<string> externals, List<string> mapped)
+    {
+        var checkedCount = 0;
+        for (var i = 0; i < externals.Count && checkedCount < 3; i += Math.Max(1, externals.Count / 3))
+        {
+            if (string.IsNullOrWhiteSpace(mapped[i])) continue;
+            var direct = referenceModel.GetReferenceModelObjectByExternalGuid(externals[i]);
+            if (direct == null) continue;
+            if (!string.Equals(ModelGuid(direct), mapped[i].Trim().Trim('{', '}'), StringComparison.OrdinalIgnoreCase)) return false;
+            checkedCount++;
+        }
+        return checkedCount > 0;
     }
 
     /// <summary>

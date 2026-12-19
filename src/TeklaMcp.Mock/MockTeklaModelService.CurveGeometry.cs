@@ -53,11 +53,13 @@ public sealed partial class MockTeklaModelService
         {
             case "PolyBeam" when obj.Profile == ArchProfile:
                 result.CurveSource = "PolyBeam.GetCenterLinePolycurve";
-                result.Segments.Add(CurveMath.ArcAround(ArchCenter, ArchStart, ArchApex, ArchAxis)!);
-                result.Segments.Add(CurveMath.ArcAround(ArchCenter, ArchApex, ArchEnd, ArchAxis)!);
-                result.Contour.Add(new ContourPointInfo { Point = Clone(ArchStart) });
-                result.Contour.Add(new ContourPointInfo { Point = Clone(ArchApex), Chamfer = "arc_point" });
-                result.Contour.Add(new ContourPointInfo { Point = Clone(ArchEnd) });
+                // The arch can be moved/offset (lot 3b/3e): use its current points.
+                var archCenter = CurveMath.Circumcenter(_archStart, _archApex, _archEnd) ?? ArchCenter;
+                result.Segments.Add(CurveMath.ArcAround(archCenter, _archStart, _archApex, ArchAxis)!);
+                result.Segments.Add(CurveMath.ArcAround(archCenter, _archApex, _archEnd, ArchAxis)!);
+                result.Contour.Add(new ContourPointInfo { Point = Clone(_archStart) });
+                result.Contour.Add(new ContourPointInfo { Point = Clone(_archApex), Chamfer = "arc_point" });
+                result.Contour.Add(new ContourPointInfo { Point = Clone(_archEnd) });
                 break;
 
             case "Beam" when obj.StartX.HasValue && obj.EndX.HasValue:

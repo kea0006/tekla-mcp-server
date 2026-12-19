@@ -101,13 +101,14 @@ Where to find things (verify with `ls` — this list is a map, not a contract):
 | Area | Core (Tekla-free) | Mock partial | Tekla partial / helper |
 |---|---|---|---|
 | queries, analytics, UDAs, writes, connections, grids | `Aggregation`, `WriteOutcome.cs` (`WriteOutcome` + `WriteProgress`), `ModelPaths` (write-target check), `Geometry/GridMath` | `MockTeklaModelService.cs` | `TeklaModelService.cs` |
+| structure work (section, shift, clearance, bolts, arc offset) | `Structure/*` (`SectionMath`, `ShiftPlanner`, `ClearanceRunner`, `BoltLayout`, `Vec`) | `.Structure.cs` | `TeklaStructureService.cs` |
 | components | `ComponentSpecs` | `.Components.cs` | `TeklaComponentService.cs` |
 | model save/open | `ModelPaths` | `.ModelFile.cs` | `TeklaModelFileService.cs` |
 | environment (advanced options, catalogs, API-reference source) | `CatalogListing` | `.Environment.cs` | `TeklaEnvironmentService.cs` |
 | part solids | `Geometry/SolidMath.cs` (`SolidMath`, `SolidBuilder`) | `.Solid.cs` | `TeklaSolidService.cs` |
 | curve geometry | `Geometry/CurveMath` | `.CurveGeometry.cs` | `TeklaCurveGeometryService.cs` |
 | file exchange | `FileExchange/*` (`FilePathPolicy`, `ExportRunner`, `UdaImportRunner`, readers/writers) | `.FileExchange.cs` | `TeklaFileExchangeService.cs` |
-| reference models / IFC | `Ifc/IfcPlacementReader`, `Ifc/ReferencePlacementTransform` | `MockTeklaModelService.cs` | `TeklaModelService.cs` |
+| reference models / IFC | `Ifc/IfcPlacementReader`, `Ifc/ReferencePlacementTransform`, `Ifc/IfcEntityIndex` (fast export), `Ifc/ReferenceRegion`, `Ifc/ReferenceJobStore` | `MockTeklaModelService.cs` | `TeklaModelService.cs` |
 | schematic + view/drawing capture | `Rendering/*` (`SchematicRenderer`, `ViewProjection`, `RasterCanvas`, `BitmapFont`, `PngEncoder`, `SheetLocator`, `DrawingCapturePlan`) | `.Visual.cs` | `TeklaSchematicService.cs`, `TeklaViewCaptureService.cs`, `TeklaDrawingCaptureService.cs`, `TeklaWindowCapture.cs` (Win32) |
 | drawings | `Models/DrawingInfo.cs`, `Models/DrawingWriteModels.cs` | `MockTeklaModelService.cs` | `TeklaDrawingService.cs`, `TeklaDrawingObjectService.cs`, `TeklaDrawingContentService.cs` |
 | connection lifecycle, assembly loading | `ConnectionErrors`, `ErrorText`, `RemotingChannelNames`, `TeklaBinLayout`, `TeklaAssemblyProbe` | — | `TeklaAssemblyResolver.cs`, `TeklaBackendFactory.cs`, `TeklaRemotingChannel.cs` |
@@ -134,7 +135,8 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
 | `ModelGeneratorTools.cs` | grid-based generators and fixers (`generate_frame`, `straighten_columns`, …) |
 | `ModelConnectionTools.cs` | list/find/modify/create/copy connections, `tekla_create_component`, profile-connection analysis |
 | `ModelGeometryTools.cs` | grids, `resolve_point`, `get_part_curve_geometry`, `get_part_solid` |
-| `ModelReferenceTools.cs` | `tekla_get_reference_geometry` |
+| `ModelReferenceTools.cs` | `tekla_get_reference_geometry`, `list_reference_models`, `place_reference_model` + `get_reference_model_job` (background jobs, `Core/Ifc/ReferenceJobStore`) |
+| `ModelStructureTools.cs` | `section_by_plane`, `shift_structure`, `clearance`, `create_bolt_group`, `offset_curved_beam` (math in `Core/Structure/*`, backends `.Structure.cs` / `TeklaStructureService.cs`) |
 | `ModelFileExchangeTools.cs` | `export_parts_file`, `set_udas_from_file`, `export_reference_objects_file` |
 | `ModelEnvironmentTools.cs` | `tekla_get_advanced_options`, `tekla_list_catalog` |
 | `ModelLifecycleTools.cs` | `tekla_save_model`, `tekla_open_model` |
@@ -170,7 +172,7 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
    short overview: it lists toolsets, not tools — keep per-tool detail in `docs/tools.md`.
 6. **Bump the smoke's tool count.** `tests/TeklaMcp.Smoke` asserts the EXACT number of registered
    tools, passed as its second argument in BOTH `.github/workflows/ci.yml` and
-   `.github/workflows/release.yml` (currently `123`). Adding or removing a tool without changing
+   `.github/workflows/release.yml` (currently `131`). Adding or removing a tool without changing
    both fails CI. Keep workflows, the documented counts and `tools/list` equal.
 7. Add the user-facing change to `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and tests in
    `tests/TeklaMcp.Tests` for any Core/Mock/Scripting logic.

@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **123 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **131 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 73
+approve reads without asking and ask before writes: 53 tools are `readOnlyHint=true`; the other 78
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -39,6 +39,9 @@ Read, analyze, select and UDA tools for the open model.
 | `tekla_get_object_by_guid` | Fetch a single object by GUID (returns `{ found: false, ... }` when missing). |
 | `tekla_get_properties` | Read any named properties (report props, UDAs, built-ins) for an object by GUID; names that resolve to nothing are listed in `notFound`. |
 | `tekla_get_selected_objects` | Return objects currently selected in the Tekla UI. |
+| `tekla_list_reference_models` | The reference models inserted in the model: id, GUID, title, file, position, rotation, scale. |
+| `tekla_place_reference_model` | Insert a reference model from a file, or move/rotate/scale one, **in the background**: the call waits up to `waitSeconds` (≤ 50) and returns a job; poll it while `state='running'` instead of calling again (a 719 MB IFC outlasted the client timeout while Tekla finished it). Preview by default. |
+| `tekla_get_reference_model_job` | State of a background reference-model job: running, done (placement read back) or failed (reason). |
 | `tekla_get_reference_geometry` | Inspect IFC/reference objects by selection, integer id or IFC GlobalId: external GUID/entity, dimensions, world AABB, placement and capped face polygons (falls back to parsing the IFC file, labelled via `aabbSource`/`placementSource`). |
 | `tekla_get_solid_bbox` | Read explicit native-part solid bounding boxes (or current selection). |
 | `tekla_get_part_solid` | The real shape of up to 20 parts: faces with outward normals and the part that produced them (cuts), outer/inner loops, vertices — GLOBAL mm, cuts and fittings applied (or `RAW`). Capped (`maxFaces`/`maxPoints`) with an explicit `truncated` flag; faces are never cut in half. |
@@ -98,7 +101,7 @@ instead; the response carries counters only.
 | `tekla_export_parts_file` | Stream matching objects to a jsonl/csv file: identity, bill-of-materials fields, and on request `solidAabb`, `startPoint`/`endPoint`, `contourPoints`, `coordSystem`, `cog`, `finish` and any `uda:NAME`. The usual filters plus `udaIsEmpty`; physical parts by default. Pages via `maxObjects` + `cursor` + `append`; `maxSeconds` stops a slow page between objects. |
 | `tekla_set_udas_from_file` | Apply UDA values to many objects from a GUID-keyed jsonl/csv file. `apply=false` by default; `overwriteNonEmpty=false` by default, so values a human already set are left alone (`skippedNonEmpty`). Pages via `maxObjects` + `cursor`. |
 | `tekla_create_parts_from_file` | Create many parts from a flat jsonl/csv file, one row per part: beams/columns (`sx..ez`), plates and curved polybeams (`points`, with `arc` midpoints), position (`plane`/`rotation`/`depth` + offsets), fitting planes (`fittings`) and `uda:NAME`; links between rows: `id`, `weldTo` (shop assembly) and `kind: cut` with `target` (boolean cut); `replaceNames` regenerates a family (exact names deleted on the first page). `apply=false` by default; a page with an invalid row creates nothing. Pages via `maxObjects` + `cursor`. |
-| `tekla_export_reference_objects_file` | Same, for reference-model (IFC) objects: external GUID, entity, names, world AABB and placement, with `entityFilter` and per-row `aabbSource`/`placementSource` honesty. Same paging, including `maxSeconds`. |
+| `tekla_export_reference_objects_file` | Same, for reference-model (IFC) objects: external GUID, entity, names, world AABB and placement, with `entityFilter` and per-row `aabbSource`/`placementSource` honesty. Same paging, including `maxSeconds`. **Fast by default**: one report-property call per object for its box, IFC entity and name read once from the IFC file (cached between pages); `region='x1,y1,z1,x2,y2,z2'` keeps the objects whose box meets that zone. `details=true` is the old full mapping (custom attributes, placements — slow on a big IFC). |
 
 > ⚠️ **`includeFaceAabb` is off by default.** Exact AABBs for reference objects come from an
 > internal, version-sensitive Tekla call. Running it across an IFC overlay on Tekla 2021 (model
@@ -184,6 +187,16 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_generate_frame` | Generate a full bayed frame (centred columns + per-story beams, optional `columnName`/`beamName`). |
 | `tekla_straighten_columns` | Re-plumb crooked columns (align top over bottom). |
 | `tekla_fix_column_handles` | Re-orient flipped columns (swap inverted handles). |
+
+### Structure work — section, shift, clearance, bolts, arcs
+
+| Tool | Description |
+|---|---|
+| `tekla_section_by_plane` | Cut the parts by a plane (point + normal, or a grid line `gridAxis`/`gridLabel`), optionally filtered by family (`name:ARBALETRIER; class:3`). Each cut contour comes in plane coordinates (u, z) with name, profile and GUID — in a `.json` or `.dxf` file (`path`, same roots as the exports) or in the answer (capped); `image=true` adds a PNG. Live: `Solid.IntersectAllFaces`. Writes nothing in the model. |
+| `tekla_shift_structure` | Move a structure by a vector, keeping `fixedParts` in place and stretching `stretch` parts (columns: the end away from the fixed parts moves). Bolt groups on one moved part follow it and are NOT moved again; groups across several parts are moved explicitly; fittings/cuts and bolts at a stretched end move with it. Preview first; after apply, total weight before/after and a bolts-inside-their-parts check. `+v` then `-v` gives the same model. |
+| `tekla_clearance` | Free gap from group A to group B along a direction (default up): rays every `stepMm` along A's centerline; minimum gap with location and parts, plus a per-A-part summary. Live: `Solid.Intersect` on the real solids. Read-only. |
+| `tekla_create_bolt_group` | One bolt group from global bolt positions + bolt axis: the server picks the plane and spacings, reads the real positions back, corrects a uniform offset once (`correctedOffset`) and reports each bolt's deviation. Washers/nuts explicit (default: one washer and one nut, nut side). |
+| `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
 
 ## Drawing tools
 

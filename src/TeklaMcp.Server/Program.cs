@@ -123,7 +123,14 @@ const string serverInstructions =
     "tekla_find_objects/tekla_get_reference_geometry, and do NOT put long GUID lists in a script. " +
     "They only accept absolute paths under the configured roots (TEKLA_MCP_FILE_ROOT, default " +
     "%LOCALAPPDATA%\\TeklaMcp\\exchange plus the model folder), page with maxObjects + cursor + " +
-    "append, and return counters only — the data stays in the file.\n\n" +
+    "append, and return counters only — the data stays in the file. On a big IFC, pass region to " +
+    "tekla_export_reference_objects_file (fast by default; details=true only for a few objects).\n\n" +
+    "STRUCTURE WORK: tekla_section_by_plane (contours in a plane, JSON/DXF), tekla_shift_structure " +
+    "(move with fixed/stretched parts — never move a single-part bolt group yourself after its part: " +
+    "it follows), tekla_clearance (gap by rays), tekla_create_bolt_group (bolts from global positions, " +
+    "read back), tekla_offset_curved_beam (concentric arc offset). tekla_place_reference_model runs " +
+    "in the background: while state='running', poll tekla_get_reference_model_job — never call it " +
+    "again, that would insert the file twice.\n\n" +
     "Model and drawing write tools default to apply=false (preview); only the UI-only tools " +
     "tekla_select_objects, tekla_select_drawing_objects and tekla_capture_view act immediately. " +
     "Drawing points explicitly " +

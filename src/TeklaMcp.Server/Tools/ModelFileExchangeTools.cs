@@ -205,6 +205,11 @@ public static class ModelFileExchangeTools
         "description, objectType, reference model title, world AABB and placement (origin + X/Y/Z " +
         "axes, global mm). The file-based counterpart of tekla_get_reference_geometry, which only " +
         "returns a handful of objects per call. The response carries counters only.\n" +
+        "FAST BY DEFAULT (details=false): per object one report-property call for its box " +
+        "(aabbSource='tekla-report-bbox'), IFC entity and name from ONE pass over the IFC file (cached " +
+        "between pages). region='x1,y1,z1,x2,y2,z2' keeps only objects whose box meets that global box — " +
+        "use it first on a big IFC. details=true is the old full mapping (custom attributes, placements; " +
+        "measured 53 s for 6 objects on a 719 MB IFC).\n" +
         "entityFilter (e.g. 'IFCBEAM,IFCCOLUMN,IFCMEMBER,IFCPLATE') keeps bolts and welds out of " +
         "the file. referenceModelId/referenceModelGuid restrict the scan to one reference model.\n" +
         "GEOMETRY HONESTY: aabbSource says where each box came from — 'tekla-report-bbox' " +
@@ -242,9 +247,21 @@ public static class ModelFileExchangeTools
         [Description("Continuation cursor from the previous page's nextCursor. Requires append=true.")]
         string? cursor = null,
         [Description("Append to an existing file instead of replacing it. Required for every page after the first.")]
-        bool append = false)
+        bool append = false,
+        [Description("Zone of interest 'x1,y1,z1,x2,y2,z2' (global mm): keep objects whose box meets it.")]
+        string? region = null,
+        [Description("false (default): fast path (report box + IFC file for type/name). true: full per-object mapping " +
+                     "with custom attributes and IFC placements — slow on a big IFC.")]
+        bool details = false)
     {
         ServerMode.ThrowIfReadOnly("tekla_export_reference_objects_file (it writes a file)");
+        Box3D? regionBox = null;
+        if (!string.IsNullOrWhiteSpace(region))
+        {
+            if (!TeklaMcp.Core.Rendering.SchematicSceneTools.TryParseBox(region, out var parsed, out var regionError))
+                throw new ModelContextProtocol.McpException("region: " + regionError);
+            regionBox = parsed;
+        }
         return model.ExportReferenceObjectsToFile(new ReferenceExportRequest
         {
             Path = path,
@@ -258,6 +275,8 @@ public static class ModelFileExchangeTools
             MaxSeconds = maxSeconds,
             Cursor = cursor,
             Append = append,
+            Region = regionBox,
+            Details = details,
         });
     }
 }

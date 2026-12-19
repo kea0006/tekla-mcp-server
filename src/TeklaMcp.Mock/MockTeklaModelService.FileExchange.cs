@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Ifc;
 using TeklaMcp.Core.FileExchange;
 using TeklaMcp.Core.Models;
 
@@ -70,7 +71,7 @@ public sealed partial class MockTeklaModelService
             BackendName,
             ExportRowBuilder.ReferenceFieldNames,
             ExportRowBuilder.ReferencePrototype(),
-            (skip, state) => StreamReferenceRows(entityFilter, skip, request.MaxObjects, state),
+            (skip, state) => StreamReferenceRows(entityFilter, skip, request.MaxObjects, state, request.Region, request.Details),
             request.MaxSeconds);
     }
 
@@ -233,7 +234,7 @@ public sealed partial class MockTeklaModelService
     }
 
     private static IEnumerable<DataRow> StreamReferenceRows(
-        HashSet<string> entityFilter, long skip, int? maxObjects, ExportScanState state)
+        HashSet<string> entityFilter, long skip, int? maxObjects, ExportScanState state, Box3D? region = null, bool details = false)
     {
         var row = new DataRow();
         long skipped = 0;
@@ -250,6 +251,14 @@ public sealed partial class MockTeklaModelService
             state.ScannedObjects++;
 
             if (entityFilter.Count > 0 && !entityFilter.Contains(info.Entity)) continue;
+            if (region != null && !ReferenceRegion.Meets(info, region)) continue;
+            if (!details)
+            {
+                // Fast path (lot 4): the box comes from report properties, type and name from the IFC file.
+                info.AabbSource = "tekla-report-bbox";
+                info.PlacementSource = "";
+                info.PlacementOrigin = info.PlacementXAxis = info.PlacementYAxis = info.PlacementZAxis = null;
+            }
 
             ExportRowBuilder.BuildReferenceRow(info, row);
             yield return row;

@@ -360,6 +360,47 @@ public interface ITeklaModelService
     /// <summary>Modify existing parts (properties, endpoints, handle swap) by GUID. Preview unless apply.</summary>
     WriteResult ModifyParts(IReadOnlyList<PartModification> modifications, bool apply);
 
+    /// <summary>
+    /// Cut the parts matching the filter by a plane (lot 3a): each cut part's loops in plane
+    /// coordinates. Parts the plane misses are not listed; <see cref="SectionScan.ScannedParts"/>
+    /// says how many were looked at.
+    /// </summary>
+    SectionScan SectionByPlane(SectionRequest request);
+
+    /// <summary>
+    /// Shift the structure by a vector (lot 3b): moved, stretched and fixed parts, both kinds of
+    /// bolt groups and the fittings of stretched parts, as planned by <c>Structure.ShiftPlanner</c>.
+    /// Preview unless request.Apply.
+    /// </summary>
+    ShiftResult ShiftStructure(ShiftRequest request);
+
+    /// <summary>Clearance by rays from group A towards group B (lot 3c).</summary>
+    ClearanceResult CheckClearance(ClearanceRequest request);
+
+    /// <summary>
+    /// Create a bolt group whose bolts land on the given global positions (lot 3d), read the real
+    /// positions back and compare. Preview unless apply.
+    /// </summary>
+    BoltCreateResult CreateBoltGroup(BoltGroupSpec spec, bool apply);
+
+    /// <summary>
+    /// Move the contour points of a PolyBeam to new global positions, keeping their chamfers
+    /// (count must match). Used by the curved-beam offset (lot 3e). Preview unless apply.
+    /// </summary>
+    WriteResult MovePolyBeamPoints(string guid, IReadOnlyList<Point3D> points, bool apply);
+
+    /// <summary>The reference models in the model (no children read).</summary>
+    IReadOnlyList<ReferenceModelInfo> ListReferenceModels();
+
+    /// <summary>
+    /// Insert or move a reference model in the background (lot 4): returns at once (or when it
+    /// finished within <paramref name="waitSeconds"/>) with a job to poll. Preview unless apply.
+    /// </summary>
+    ReferenceModelJob PlaceReferenceModel(ReferenceModelPlacement placement, bool apply, double waitSeconds);
+
+    /// <summary>A job started by <see cref="PlaceReferenceModel"/>; null when unknown (jobs live as long as the server).</summary>
+    ReferenceModelJob? GetReferenceModelJob(string jobId);
+
     /// <summary>Delete objects matching a query. Preview unless apply. Capped by <paramref name="limit"/>.</summary>
     WriteResult DeleteObjects(ObjectQuery query, bool apply, int? limit = null);
 

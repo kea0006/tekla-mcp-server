@@ -31,7 +31,7 @@ public sealed class FilePathPolicy
     public const string RootEnvironmentVariable = "TEKLA_MCP_FILE_ROOT";
 
     /// <summary>Data-file extensions the exchange tools may read or write.</summary>
-    private static readonly string[] AllowedExtensions = { ".jsonl", ".csv", ".json", ".txt" };
+    private static readonly string[] AllowedExtensions = { ".jsonl", ".csv", ".json", ".txt", ".dxf" };
 
     /// <summary>
     /// Windows reserved device names. "CON.csv" opens the console, not a file, so the stem is
