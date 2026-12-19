@@ -160,6 +160,18 @@ internal static class TeklaWindowCapture
         }
     }
 
+    /// <summary>
+    /// Bring an MDI view frame to the front of Tekla's view area (WM_MDIACTIVATE), the fallback for
+    /// Tekla versions without <c>ViewHandler.SetActiveView</c> (before 2024). Only on an explicit
+    /// request (activateView), and the caller re-activates the previous view afterwards.
+    /// TODO(windows): verify Tekla treats the activated frame as its active view.
+    /// </summary>
+    public static void ActivateMdiChild(IntPtr mdiClient, IntPtr frame)
+    {
+        if (mdiClient == IntPtr.Zero || frame == IntPtr.Zero) return;
+        SendMessage(mdiClient, WM_MDIACTIVATE, frame, IntPtr.Zero);
+    }
+
     /// <summary>Copy the pixels of <paramref name="surface"/> (the verified PrintWindow path). Caller disposes.</summary>
     public static Bitmap? Capture(IntPtr surface, out string error)
     {
@@ -491,6 +503,7 @@ internal static class TeklaWindowCapture
     private const uint GW_HWNDNEXT = 2;
     private const uint GW_HWNDPREV = 3;
     private const uint GW_CHILD = 5;
+    private const int WM_MDIACTIVATE = 0x0222;
     private const int WM_MDIGETACTIVE = 0x0229;
     private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 

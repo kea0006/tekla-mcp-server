@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tekla_capture_view` in one call: `box` (frame a global box), `hide` / `color` (part families by
+  name or class, `*` wildcard, per-family counts in `families`), `clipPlane`, `activateView`
+  (bring a covered view forward, re-activate the previous one afterwards) and `temporaryView`
+  (capture in a temporary 3D view deleted afterwards, experimental). `restore=true` now also puts
+  back the hidden parts, the clip plane, the display type and the active view, and the answer
+  compares the view before and after (`viewIdentical`, `viewDifferences`).
+
+### Fixed
+
+- `tekla_capture_view`: a 3D view left in plane display after `direction=top` is switched back
+  by the restore; `direction` on a plane view switches it to 3D for the capture instead of being
+  ignored.
+
 - Trust session for scripts: `tekla_open_trust_session` / `tekla_close_trust_session`, and
   `trustSessionToken` on `tekla_run_csharp`. While a session opened at the user's request is valid
   for the open model (same model path, same Tekla process, not expired — default 2 h, max 8 h), a

@@ -185,9 +185,21 @@ public static class ModelVisualTools
         "maps number -> guid). direction rotates a 3D view, same values as tekla_render_schematic's view. These " +
         "change the USER'S screen for about a second: restore=true (default) puts camera and colours back right " +
         "after the capture; restore=false leaves the view zoomed/highlighted so you can show the user what you mean " +
-        "— tell them when you do. Only a view visible on screen can be captured (the active view, or tiled views): " +
-        "a view hidden behind another view, a minimized Tekla or no open view fails with the list of open views — " +
-        "ask the user to bring the view forward. Only Tekla's own view window is captured, never other windows. The " +
+        "— tell them when you do.\n" +
+        "ONE-CALL FRAMING (no script needed): box='x1,y1,z1,x2,y2,z2' frames the view on that global box (mm); " +
+        "hide='name:VOLIGE; class:12; name:LIT*' hides part families (exact name or class, '*' wildcard); " +
+        "color='name:ARBALETRIER=red; class:3=#0080FF' colours families (names: red green blue yellow orange magenta " +
+        "cyan purple brown pink white black grey, or #RRGGBB); clipPlane='x,y,z,nx,ny,nz' cuts the view with a plane " +
+        "through the point with that normal (which side Tekla removes: check the picture, flip the normal if needed); " +
+        "direction on a PLANE view switches it to 3D for the capture. With restore=true everything is put back, " +
+        "including the 3D/plane display type, and the answer compares the view before and after (viewIdentical, " +
+        "viewDifferences). Check families[].matched: a family that matched 0 parts was misspelled.\n" +
+        "Only a view visible on screen can be captured (the active view, or tiled views). For a view hidden behind " +
+        "another one pass viewName + activateView=true: it is brought forward for the capture and the previously " +
+        "active view is made active again afterwards. temporaryView=true captures in a temporary 3D view copied from " +
+        "the named (or active) view, closed and deleted afterwards, so the user's own views are not touched at all " +
+        "(experimental). A minimized Tekla or no open view fails with the list of open views. Only Tekla's own view " +
+        "window is captured, never other windows. The " +
         "picture carries no GUIDs: highlight what you need to identify, or use tekla_render_schematic for a numbered " +
         "map. Windows + live Tekla only; the mock backend returns a schematic stand-in labelled as such " +
         "(source='mock-schematic'). One picture costs about 1-1.6k tokens; jpeg (default) is small, png is crisp.")]
@@ -202,14 +214,58 @@ public static class ModelVisualTools
         [Description("Rotate a 3D view first: iso | top | front | back | left | right | bottom | iso_sw | iso_ne | iso_nw | 'dx,dy,dz'.")]
         string? direction = null,
         [Description("Draw target numbers in the view (active view only; experimental). Default false.")] bool labels = false,
-        [Description("Restore camera and colours after the capture. Default true.")] bool restore = true,
+        [Description("Restore camera, colours, hidden parts, clip plane, display type and active view after the capture. Default true.")] bool restore = true,
         [Description("Maximum picture width in px. Default 1280.")] int maxWidth = 1280,
         [Description("Maximum picture height in px. Default 1024.")] int maxHeight = 1024,
-        [Description("jpeg (default) | png.")] string format = "jpeg")
+        [Description("jpeg (default) | png.")] string format = "jpeg",
+        [Description("Frame the view on this global box: 'x1,y1,z1,x2,y2,z2' (mm, two opposite corners). Takes " +
+                     "precedence over zooming to the targets.")]
+        string? box = null,
+        [Description("Part families to hide for the capture: 'name:VOLIGE; class:12; name:LIT*' (exact, case-insensitive, " +
+                     "'*' wildcard; a bare value is a name).")]
+        string? hide = null,
+        [Description("Part families to colour: 'name:ARBALETRIER=red; class:3=#0080FF'. A part in a hide family is not coloured.")]
+        string? color = null,
+        [Description("Clip plane for the capture: 'x,y,z,nx,ny,nz' = a point on the plane (global mm) and its normal. " +
+                     "Removed afterwards with restore=true.")]
+        string? clipPlane = null,
+        [Description("With viewName: bring that view forward first when another view covers it; the previously active " +
+                     "view is re-activated afterwards (with restore=true). Default false.")]
+        bool activateView = false,
+        [Description("Capture in a temporary 3D view copied from viewName (or the active view), deleted afterwards — " +
+                     "the user's views are not touched. Experimental. Default false.")]
+        bool temporaryView = false)
     {
         ServerMode.ThrowIfReadOnly("tekla_capture_view (it can zoom, rotate and highlight the user's Tekla view)");
+        Box3D? frame = null;
+        if (!string.IsNullOrWhiteSpace(box))
+        {
+            if (!SchematicSceneTools.TryParseBox(box, out var parsedBox, out var boxError))
+                throw new McpException("box: " + boxError.Replace("Region", "box") + " Write it as 'x1,y1,z1,x2,y2,z2'.");
+            frame = parsedBox;
+        }
+        if (!CaptureSetup.TryParseFamilies(hide, withColor: false, out var hideFamilies, out var hideError))
+            throw new McpException("hide: " + hideError);
+        if (!CaptureSetup.TryParseFamilies(color, withColor: true, out var colorFamilies, out var colorError))
+            throw new McpException("color: " + colorError);
+        ClipPlaneSpec? plane = null;
+        if (!string.IsNullOrWhiteSpace(clipPlane))
+        {
+            if (!CaptureSetup.TryParsePlane(clipPlane, out var parsedPlane, out var planeError))
+                throw new McpException(planeError);
+            plane = parsedPlane;
+        }
+        if (activateView && string.IsNullOrWhiteSpace(viewName))
+            throw new McpException("activateView needs viewName: name the view to bring forward.");
+
         var result = model.CaptureView(new ViewCaptureRequest
         {
+            Box = frame,
+            Hide = hideFamilies,
+            Colors = colorFamilies,
+            ClipPlane = plane,
+            ActivateView = activateView,
+            TemporaryView = temporaryView,
             ViewName = viewName,
             Guids = ToolHelpers.ParseList(guids),
             UseSelection = useSelection,

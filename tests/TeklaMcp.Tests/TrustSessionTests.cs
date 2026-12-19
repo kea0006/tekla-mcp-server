@@ -55,6 +55,26 @@ public class TrustSessionTests
     }
 
     [Fact]
+    public void A_session_is_valid_until_its_last_second_and_refused_at_its_end()
+    {
+        var (store, clock, token) = Opened(TimeSpan.FromMinutes(30));
+        clock.Now = clock.Now.AddMinutes(30).AddSeconds(-1);
+        Assert.NotNull(store.Validate(token, Target(), out _));
+        clock.Now = clock.Now.AddSeconds(1);
+        Assert.Null(store.Validate(token, Target(), out var error));
+        Assert.Contains("expired", error);
+    }
+
+    [Fact]
+    public void After_a_restart_the_old_token_stays_refused_even_on_the_original_process_values()
+    {
+        var (store, _, token) = Opened();
+        Assert.Null(store.Validate(token, Target(pid: 9999, started: "2026-12-19 11:00:00"), out _));
+        Assert.Null(store.Validate(token, Target(), out var error));
+        Assert.Contains("Unknown trust session", error);
+    }
+
+    [Fact]
     public void Another_model_ends_the_session()
     {
         var (store, _, token) = Opened();

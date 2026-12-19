@@ -7,6 +7,7 @@ using System.Linq;
 using TeklaMcp.Core;
 using TeklaMcp.Core.Models;
 using TeklaMcp.Core.Rendering;
+using TS = Tekla.Structures;
 using TSG = Tekla.Structures.Geometry3d;
 using TSM = Tekla.Structures.Model;
 using TSMUI = Tekla.Structures.Model.UI;
@@ -76,17 +77,30 @@ public sealed partial class TeklaModelService
         return result;
     }
 
+    /// <summary>Everything a capture changed, so the finally block can put it back.</summary>
+    private sealed class CaptureSession
+    {
+        public TSMUI.View? View;
+        public TSMUI.ViewCamera? Camera;
+        public CameraState? Saved;
+        public bool Ghosted;
+        public TSMUI.View.DisplayOrientationType? OriginalDisplayType;
+        public TSMUI.ClipPlane? ClipPlane;
+        public TSMUI.View? PreviouslyActiveView;
+        public IntPtr PreviousFrame;
+        public IntPtr MdiClient;
+        public TSMUI.View? TemporaryView;
+        public string ModelPath = "";
+    }
+
     private static void CaptureCore(TSM.Model model, ViewCaptureRequest request, ViewCaptureResult result)
     {
-        var modelPath = "";
-        try { modelPath = model.GetInfo().ModelPath ?? ""; }
+        var session = new CaptureSession();
+        try { session.ModelPath = model.GetInfo().ModelPath ?? ""; }
         catch { /* the window lookup falls back to the only Tekla window */ }
 
         // --- which view, which window ------------------------------------------------------
-        var views = new List<TSMUI.View>();
-        var enumerator = TSMUI.ViewHandler.GetVisibleViews();
-        while (enumerator.MoveNext())
-            if (enumerator.Current != null) views.Add(enumerator.Current);
+        var views = ReadVisibleViews();
         result.OpenViews = views.Select(v => v.Name ?? "").ToList();
         if (views.Count == 0)
         {
@@ -94,7 +108,7 @@ public sealed partial class TeklaModelService
             return;
         }
 
-        var window = TeklaWindowCapture.Find(modelPath, out var windowError);
+        var window = TeklaWindowCapture.Find(session.ModelPath, out var windowError);
         if (window == null)
         {
             result.Message = windowError;
@@ -110,161 +124,240 @@ public sealed partial class TeklaModelService
             result.Message = windowError.Length > 0 ? windowError : "No model-view windows were found inside Tekla.";
             return;
         }
+        session.MdiClient = window.MdiClient;
 
         var activeWindow = window.Active;
         var activeView = activeWindow == null ? null : views.FirstOrDefault(v => TeklaWindowCapture.TitleMatches(activeWindow.Title, v.Name));
         result.ActiveViewName = activeView?.Name ?? activeWindow?.Title;
+        session.PreviousFrame = activeWindow?.Frame ?? IntPtr.Zero;
+        session.PreviouslyActiveView = activeView;
 
-        TSMUI.View? view;
-        TeklaWindowCapture.ViewWindow? viewWindow;
-        if (string.IsNullOrWhiteSpace(request.ViewName))
-        {
-            view = activeView;
-            viewWindow = activeWindow;
-            if (viewWindow == null)
-            {
-                result.Message = "Tekla reports no active model view. Pass viewName (open views: " + OpenViewList(result) + ").";
-                return;
-            }
-        }
-        else
+        TSMUI.View? namedView = null;
+        if (!string.IsNullOrWhiteSpace(request.ViewName))
         {
             var name = request.ViewName!.Trim();
-            view = views.FirstOrDefault(v => string.Equals((v.Name ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase));
-            if (view == null)
+            namedView = views.FirstOrDefault(v => string.Equals((v.Name ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase));
+            if (namedView == null)
             {
                 result.Message = "View '" + name + "' is not open. Open views: " + OpenViewList(result) + ".";
                 return;
             }
-            var match = view;
-            viewWindow = window.Views
-                .Where(w => TeklaWindowCapture.TitleMatches(w.Title, match.Name))
-                .OrderByDescending(w => w.Active)
-                .FirstOrDefault();
-            if (viewWindow == null)
-            {
-                result.Message = "View '" + name + "' is open in Tekla but its window was not found (window titles: " +
-                                 string.Join(", ", window.Views.Select(w => "'" + w.Title + "'")) + ").";
-                return;
-            }
-        }
-        result.ViewName = view?.Name ?? viewWindow.Title;
-
-        if (viewWindow.Minimized)
-        {
-            result.Message = "View '" + result.ViewName + "' is minimized inside Tekla. Ask the user to restore it.";
-            return;
-        }
-        if (viewWindow.Covered)
-        {
-            result.Message = "View '" + result.ViewName + "' is open but hidden behind '" + viewWindow.CoveredBy +
-                             "'. Only a view visible on screen can be captured: ask the user to activate it or to tile " +
-                             "the view windows. Active view: '" + result.ActiveViewName + "'.";
-            return;
         }
 
-        // --- targets --------------------------------------------------------------------------
-        var targets = ResolveCaptureTargets(model, request, result);
-        var wantsDirection = !string.IsNullOrWhiteSpace(request.Direction);
-        var needsView = wantsDirection || (targets.Count > 0 && (request.Zoom || request.Highlight || request.Labels));
-        if (needsView && view == null)
-        {
-            result.Message = "The window '" + viewWindow.Title + "' could not be matched to a Tekla view, so the camera and " +
-                             "colours cannot be changed. Capture without guids/direction, or pass viewName.";
-            return;
-        }
+        // The view whose state the user sees and that must come back identical.
+        var userView = request.TemporaryView ? activeView : (namedView ?? activeView);
+        if (request.Restore && userView != null)
+            result.ViewStateBefore = ReadViewState(userView, session.ModelPath);
 
-        ViewProjection? projection = null;
-        if (wantsDirection && !ViewProjection.TryCreate(request.Direction, out projection, out var directionError))
-        {
-            result.Message = directionError;
-            return;
-        }
-
-        var legendBoxes = new List<(CaptureLegendEntry Entry, Box3D? Box)>();
-        var budget = SchematicSolidBudget;
-        for (var i = 0; i < targets.Count; i++)
-        {
-            var (mo, info) = targets[i];
-            var item = ReadSchematicItem(mo, info, ref budget);
-            var entry = new CaptureLegendEntry
-            {
-                Label = (i + 1).ToString(CultureInfo.InvariantCulture),
-                Guid = info.Guid,
-                Id = info.Id,
-                Type = info.Type,
-                Name = info.Name,
-                Profile = info.Profile,
-            };
-            legendBoxes.Add((entry, item == null ? null : SchematicSceneTools.BoundsOf(item)));
-            result.Legend.Add(entry);
-        }
-
-        // --- change the view, capture, put it back -------------------------------------------
-        TSMUI.ViewCamera? camera = null;
-        CameraState? saved = null;
-        var ghosted = false;
         Bitmap? shot = null;
-        long? baseline = null;
         try
         {
-            if (needsView)
+            TSMUI.View? view;
+            TeklaWindowCapture.ViewWindow? viewWindow;
+            if (request.TemporaryView)
+            {
+                var baseView = namedView ?? activeView ?? views[0];
+                if (!OpenTemporaryView(baseView, session, result, out view, out viewWindow)) return;
+            }
+            else if (namedView == null)
+            {
+                view = activeView;
+                viewWindow = activeWindow;
+                if (viewWindow == null)
+                {
+                    result.Message = "Tekla reports no active model view. Pass viewName (open views: " + OpenViewList(result) + ").";
+                    return;
+                }
+            }
+            else
+            {
+                view = namedView;
+                var match = namedView;
+                viewWindow = window.Views
+                    .Where(w => TeklaWindowCapture.TitleMatches(w.Title, match.Name))
+                    .OrderByDescending(w => w.Active)
+                    .FirstOrDefault();
+                if (viewWindow == null)
+                {
+                    result.Message = "View '" + match.Name + "' is open in Tekla but its window was not found (window titles: " +
+                                     string.Join(", ", window.Views.Select(w => "'" + w.Title + "'")) + ").";
+                    return;
+                }
+                if (viewWindow.Covered && request.ActivateView)
+                    viewWindow = ActivateHiddenView(namedView, viewWindow, session, result);
+            }
+            result.ViewName = view?.Name ?? viewWindow.Title;
+            session.View = view;
+
+            if (viewWindow.Minimized)
+            {
+                result.Message = "View '" + result.ViewName + "' is minimized inside Tekla. Ask the user to restore it.";
+                return;
+            }
+            if (viewWindow.Covered)
+            {
+                result.Message = "View '" + result.ViewName + "' is open but hidden behind '" + viewWindow.CoveredBy +
+                                 "'. Only a view visible on screen can be captured: pass activateView=true to bring it " +
+                                 "forward for the capture (the active view is restored afterwards), temporaryView=true to " +
+                                 "capture in a temporary view, or ask the user to tile the view windows. Active view: '" +
+                                 result.ActiveViewName + "'.";
+                return;
+            }
+
+            // --- targets and families ----------------------------------------------------------
+            var targets = ResolveCaptureTargets(model, request, result);
+            var families = request.Hide.Count + request.Colors.Count > 0
+                ? ResolveFamilies(model, request, result)
+                : null;
+            var wantsDirection = !string.IsNullOrWhiteSpace(request.Direction);
+            var needsView = wantsDirection || request.Box != null || families != null || request.ClipPlane != null ||
+                            (targets.Count > 0 && (request.Zoom || request.Highlight || request.Labels));
+            if (needsView && view == null)
+            {
+                result.Message = "The window '" + viewWindow.Title + "' could not be matched to a Tekla view, so the camera and " +
+                                 "colours cannot be changed. Capture without guids/direction/box/hide/color/clipPlane, or pass viewName.";
+                return;
+            }
+
+            ViewProjection? projection = null;
+            if (wantsDirection && !ViewProjection.TryCreate(request.Direction, out projection, out var directionError))
+            {
+                result.Message = directionError;
+                return;
+            }
+
+            var legendBoxes = new List<(CaptureLegendEntry Entry, Box3D? Box)>();
+            var budget = SchematicSolidBudget;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var (mo, info) = targets[i];
+                var item = ReadSchematicItem(mo, info, ref budget);
+                var entry = new CaptureLegendEntry
+                {
+                    Label = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Guid = info.Guid,
+                    Id = info.Id,
+                    Type = info.Type,
+                    Name = info.Name,
+                    Profile = info.Profile,
+                };
+                legendBoxes.Add((entry, item == null ? null : SchematicSceneTools.BoundsOf(item)));
+                result.Legend.Add(entry);
+            }
+
+            // --- change the view, capture ------------------------------------------------------
+            long? baseline = null;
+            if (needsView && view != null)
             {
                 using (var before = TeklaWindowCapture.Capture(viewWindow.Surface, out _))
                     if (before != null) baseline = TeklaWindowCapture.Fingerprint(before, out _);
 
-                camera = new TSMUI.ViewCamera { View = view };
-                if (camera.Select()) saved = CameraState.From(camera);
+                try { if (view.Select()) session.OriginalDisplayType = view.DisplayType; }
+                catch { /* the display type is then not restored; the comparison says so */ }
+
+                session.Camera = new TSMUI.ViewCamera { View = view };
+                if (session.Camera.Select()) session.Saved = CameraState.From(session.Camera);
                 else result.Warnings.Add("The view camera could not be read; it cannot be restored if it changes.");
             }
 
-            if (projection != null && view != null && camera != null)
+            if (projection != null && view != null && session.Camera != null)
             {
                 if (view.DisplayType != TSMUI.View.DisplayOrientationType.DISPLAY_3D)
                 {
-                    result.Warnings.Add("direction applies to 3D views; '" + view.Name + "' is a plane view, so it was ignored.");
+                    // A plane view cannot rotate: switch it to 3D for the capture, back afterwards.
+                    // TODO(windows): verify View.Modify() switches DisplayType on a visible view.
+                    view.DisplayType = TSMUI.View.DisplayOrientationType.DISPLAY_3D;
+                    if (view.Modify()) result.DisplayTypeChanged = true;
+                    else result.Warnings.Add("'" + view.Name + "' is a plane view and Tekla refused to switch it to 3D, so " +
+                                             "direction was ignored.");
                 }
-                else
+                if (view.DisplayType == TSMUI.View.DisplayOrientationType.DISPLAY_3D)
                 {
+                    if (result.DisplayTypeChanged) session.Camera.Select();
                     // TODO(windows): verify that Modify() keeps the target in view after a rotation.
-                    camera.DirectionVector = new TSG.Vector(projection.Forward.X, projection.Forward.Y, projection.Forward.Z);
-                    camera.UpVector = new TSG.Vector(projection.Up.X, projection.Up.Y, projection.Up.Z);
-                    if (camera.Modify()) result.CameraChanged = true;
+                    session.Camera.DirectionVector = new TSG.Vector(projection.Forward.X, projection.Forward.Y, projection.Forward.Z);
+                    session.Camera.UpVector = new TSG.Vector(projection.Up.X, projection.Up.Y, projection.Up.Z);
+                    if (session.Camera.Modify()) result.CameraChanged = true;
                     else result.Warnings.Add("Tekla refused the camera rotation (ViewCamera.Modify returned false).");
                 }
             }
 
-            var zoomBox = targets.Count > 0 && request.Zoom ? UnionBox(legendBoxes.Select(l => l.Box)) : null;
-            if (zoomBox == null && result.CameraChanged && view?.WorkArea != null)
-                zoomBox = new Box3D(ToPoint3D(view.WorkArea.MinPoint), ToPoint3D(view.WorkArea.MaxPoint));
-            if (zoomBox != null && view != null)
+            Box3D? zoomBox = request.Box;
+            if (zoomBox == null && targets.Count > 0 && request.Zoom)
             {
-                if (targets.Count > 0 && request.Zoom)
+                zoomBox = UnionBox(legendBoxes.Select(l => l.Box));
+                if (zoomBox != null)
                 {
                     var size = Math.Max(zoomBox.Max.X - zoomBox.Min.X,
                         Math.Max(zoomBox.Max.Y - zoomBox.Min.Y, zoomBox.Max.Z - zoomBox.Min.Z));
                     zoomBox = SchematicSceneTools.Expand(zoomBox, Math.Max(500, size * 0.15));
                 }
+                else
+                {
+                    result.Warnings.Add("None of the targets has readable geometry, so the view was not zoomed.");
+                }
+            }
+            if (zoomBox == null && result.CameraChanged && view?.WorkArea != null)
+                zoomBox = new Box3D(ToPoint3D(view.WorkArea.MinPoint), ToPoint3D(view.WorkArea.MaxPoint));
+            if (zoomBox != null && view != null)
+            {
                 if (TSMUI.ViewHandler.ZoomToBoundingBox(view, new TSG.AABB(ToPoint(zoomBox.Min), ToPoint(zoomBox.Max))))
                     result.CameraChanged = true;
                 else
                     result.Warnings.Add("Tekla refused ZoomToBoundingBox.");
             }
-            else if (targets.Count > 0 && request.Zoom)
+
+            if (targets.Count > 0 && request.Highlight && request.GhostOthers)
+                session.Ghosted = TSMUI.ModelObjectVisualization.SetTransparencyForAll(TSMUI.TemporaryTransparency.SEMITRANSPARENT);
+
+            if (families != null)
             {
-                result.Warnings.Add("None of the targets has readable geometry, so the view was not zoomed.");
+                // Hide first: SetTransparency also resets the colour of the objects it touches.
+                if (families.Hidden.Count > 0)
+                {
+                    if (TSMUI.ModelObjectVisualization.SetTransparency(families.Hidden, TSMUI.TemporaryTransparency.HIDDEN))
+                        result.HiddenObjects = families.Hidden.Count;
+                    else
+                        result.Warnings.Add("Tekla refused to hide " + families.Hidden.Count + " parts (ModelObjectVisualization.SetTransparency).");
+                }
+                foreach (var group in families.Colored)
+                {
+                    CaptureSetup.ToRgb01(group.Key, out var r, out var g, out var b);
+                    if (TSMUI.ModelObjectVisualization.SetTemporaryState(group.Value, new TSMUI.Color(r, g, b, 1.0)))
+                        result.ColoredObjects += group.Value.Count;
+                    else
+                        result.Warnings.Add("Tekla refused to colour " + group.Value.Count + " parts " + group.Key + ".");
+                }
             }
 
             if (targets.Count > 0 && request.Highlight)
             {
                 // TODO(windows): verify the temporary states survive the redraw after a zoom.
-                if (request.GhostOthers)
-                    ghosted = TSMUI.ModelObjectVisualization.SetTransparencyForAll(TSMUI.TemporaryTransparency.SEMITRANSPARENT);
                 var ids = targets.Select(t => t.Mo.Identifier).ToList();
                 if (TSMUI.ModelObjectVisualization.SetTemporaryState(ids, new TSMUI.Color(1.0, 0.0, 0.0, 1.0)))
                     result.HighlightApplied = true;
                 else
                     result.Warnings.Add("Tekla refused the temporary highlight (ModelObjectVisualization.SetTemporaryState).");
+            }
+
+            if (request.ClipPlane != null && view != null)
+            {
+                // TODO(windows): verify which side of UpVector Tekla removes.
+                var plane = new TSMUI.ClipPlane
+                {
+                    View = view,
+                    Location = ToPoint(request.ClipPlane.Point),
+                    UpVector = new TSG.Vector(request.ClipPlane.Normal.X, request.ClipPlane.Normal.Y, request.ClipPlane.Normal.Z),
+                };
+                if (plane.Insert())
+                {
+                    session.ClipPlane = plane;
+                    result.ClipPlaneApplied = true;
+                }
+                else
+                {
+                    result.Warnings.Add("Tekla refused the clip plane (ClipPlane.Insert returned false).");
+                }
             }
 
             if (targets.Count > 0 && request.Labels)
@@ -288,7 +381,9 @@ public sealed partial class TeklaModelService
                 }
             }
 
-            var changed = result.CameraChanged || result.HighlightApplied || ghosted || result.LabelsDrawn;
+            var changed = result.CameraChanged || result.HighlightApplied || session.Ghosted || result.LabelsDrawn ||
+                          result.HiddenObjects > 0 || result.ColoredObjects > 0 || result.ClipPlaneApplied ||
+                          result.DisplayTypeChanged || result.ViewActivated || result.TemporaryView != null;
             string captureError;
             shot = changed
                 ? CaptureSettled(viewWindow.Surface, baseline, request.SettleMilliseconds, result, out captureError)
@@ -316,27 +411,260 @@ public sealed partial class TeklaModelService
         {
             shot?.Dispose();
             if (request.Restore)
-                RestoreView(view, camera, saved, ghosted, result);
-            else if (result.CameraChanged || result.HighlightApplied || ghosted || result.LabelsDrawn)
-                result.Warnings.Add("restore=false: the view stays zoomed/coloured for the user. Temporary colours and " +
-                                    "numbers disappear when Tekla redraws the view.");
+            {
+                RestoreView(session, result);
+            }
+            else
+            {
+                // Our own temporary view never stays, whatever restore says.
+                CloseTemporaryView(session, result);
+                if (result.CameraChanged || result.HighlightApplied || session.Ghosted || result.LabelsDrawn ||
+                    result.HiddenObjects > 0 || result.ColoredObjects > 0 || result.ClipPlaneApplied || result.DisplayTypeChanged)
+                    result.Warnings.Add("restore=false: the view stays as captured (zoom, colours, hidden parts, clip plane, " +
+                                        "3D display) for the user. Temporary colours and numbers disappear when Tekla redraws the view.");
+            }
+
+            if (request.Restore && result.ViewStateBefore != null && userView != null)
+            {
+                try
+                {
+                    result.ViewStateAfter = ReadViewState(userView, session.ModelPath);
+                    result.ViewDifferences = CaptureSetup.Compare(result.ViewStateBefore, result.ViewStateAfter);
+                    result.ViewIdentical = result.ViewDifferences.Count == 0;
+                    if (result.ViewIdentical == false)
+                        result.Warnings.Add("The view was not put back exactly: " + string.Join("; ", result.ViewDifferences) + ".");
+                }
+                catch (Exception ex)
+                {
+                    result.Warnings.Add("Could not read the view back after the restore: " + ErrorText.Flatten(ex));
+                }
+            }
         }
     }
 
-    private static void RestoreView(
-        TSMUI.View? view, TSMUI.ViewCamera? camera, CameraState? saved, bool ghosted, ViewCaptureResult result)
+    private static List<TSMUI.View> ReadVisibleViews()
     {
-        if (result.HighlightApplied || ghosted)
+        var views = new List<TSMUI.View>();
+        var enumerator = TSMUI.ViewHandler.GetVisibleViews();
+        while (enumerator.MoveNext())
+            if (enumerator.Current != null) views.Add(enumerator.Current);
+        return views;
+    }
+
+    /// <summary>Display type, camera, clip planes of one view, plus Tekla's active and open views.</summary>
+    private static ViewStateSnapshot ReadViewState(TSMUI.View view, string modelPath)
+    {
+        var state = new ViewStateSnapshot { ViewName = view.Name ?? "" };
+        try { if (view.Select()) state.DisplayType = view.DisplayType.ToString(); }
+        catch { state.DisplayType = "unreadable"; }
+        state.Camera = ReadCamera(view);
+        try { state.ClipPlanes = view.GetClipPlanes()?.Count ?? 0; }
+        catch { state.ClipPlanes = -1; }
+        state.OpenViews = ReadVisibleViews().Select(v => v.Name ?? "").ToList();
+        var window = TeklaWindowCapture.Find(modelPath, out _);
+        state.ActiveView = window?.Active?.Title ?? "";
+        return state;
+    }
+
+    /// <summary>
+    /// activateView: bring a covered view forward — <c>ViewHandler.SetActiveView</c> where the
+    /// Tekla version has it (2024+, looked up at run time because the 2021 baseline lacks it),
+    /// else MDI activation of its window — and wait for it to be on top.
+    /// </summary>
+    private static TeklaWindowCapture.ViewWindow ActivateHiddenView(
+        TSMUI.View view, TeklaWindowCapture.ViewWindow viewWindow, CaptureSession session, ViewCaptureResult result)
+    {
+        if (!TrySetActiveView(view))
+            TeklaWindowCapture.ActivateMdiChild(session.MdiClient, viewWindow.Frame);
+
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 2000)
+        {
+            System.Threading.Thread.Sleep(150);
+            var refreshed = TeklaWindowCapture.Find(session.ModelPath, out _);
+            var current = refreshed?.Views.FirstOrDefault(w => w.Frame == viewWindow.Frame);
+            if (current != null && !current.Covered)
+            {
+                result.ViewActivated = true;
+                return current;
+            }
+        }
+        result.Warnings.Add("activateView: '" + view.Name + "' did not come to the front within 2 s.");
+        return viewWindow;
+    }
+
+    private static bool TrySetActiveView(TSMUI.View? view)
+    {
+        if (view == null) return false;
+        try
+        {
+            var method = typeof(TSMUI.ViewHandler).GetMethod("SetActiveView",
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null,
+                new[] { typeof(TSMUI.View) }, null);
+            return method != null && method.Invoke(null, new object[] { view }) is bool ok && ok;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// temporaryView: a 3D copy of <paramref name="baseView"/> (coordinate systems, work area,
+    /// depths, filter, representation), inserted, opened and found on screen. The finally block
+    /// closes and deletes it. TODO(windows): verify Insert/ShowView/HideView/Delete live.
+    /// </summary>
+    private static bool OpenTemporaryView(
+        TSMUI.View baseView, CaptureSession session, ViewCaptureResult result,
+        out TSMUI.View? view, out TeklaWindowCapture.ViewWindow viewWindow)
+    {
+        view = null;
+        viewWindow = new TeklaWindowCapture.ViewWindow();
+        try { baseView.Select(); } catch { /* copy what the enumerator gave */ }
+
+        var name = "MCP_CAPTURE_" + DateTime.Now.ToString("HHmmssfff", CultureInfo.InvariantCulture);
+        var temp = new TSMUI.View
+        {
+            Name = name,
+            ViewCoordinateSystem = baseView.ViewCoordinateSystem,
+            DisplayCoordinateSystem = baseView.DisplayCoordinateSystem,
+            WorkArea = baseView.WorkArea,
+            ViewDepthUp = baseView.ViewDepthUp,
+            ViewDepthDown = baseView.ViewDepthDown,
+            DisplayType = TSMUI.View.DisplayOrientationType.DISPLAY_3D,
+        };
+        try { temp.ViewFilter = baseView.ViewFilter; } catch { }
+        try { temp.CurrentRepresentation = baseView.CurrentRepresentation; } catch { }
+        try { temp.VisibilitySettings = baseView.VisibilitySettings; } catch { }
+
+        if (!temp.Insert())
+        {
+            result.Message = "Tekla refused to create the temporary view (View.Insert returned false). Capture without " +
+                             "temporaryView, or with activateView=true.";
+            return false;
+        }
+        session.TemporaryView = temp;
+        result.TemporaryView = name;
+        if (!TSMUI.ViewHandler.ShowView(temp))
+        {
+            result.Message = "Tekla created the temporary view but refused to open it (ViewHandler.ShowView returned false). " +
+                             "It was deleted again. Capture without temporaryView, or with activateView=true.";
+            return false;
+        }
+
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 4000)
+        {
+            System.Threading.Thread.Sleep(200);
+            var window = TeklaWindowCapture.Find(session.ModelPath, out _);
+            var found = window?.Views.FirstOrDefault(w => TeklaWindowCapture.TitleMatches(w.Title, name));
+            if (found != null)
+            {
+                view = temp;
+                viewWindow = found;
+                return true;
+            }
+        }
+        result.Message = "The temporary view '" + name + "' was opened but its window did not appear within 4 s. It was " +
+                         "closed and deleted again.";
+        return false;
+    }
+
+    private static void CloseTemporaryView(CaptureSession session, ViewCaptureResult result)
+    {
+        if (session.TemporaryView == null) return;
+        try
+        {
+            if (session.TemporaryView.IsVisible()) TSMUI.ViewHandler.HideView(session.TemporaryView);
+        }
+        catch (Exception ex)
+        {
+            result.Warnings.Add("Could not close the temporary view: " + ErrorText.Flatten(ex));
+        }
+        try
+        {
+            result.TemporaryViewRemoved = session.TemporaryView.Delete();
+            if (!result.TemporaryViewRemoved)
+                result.Warnings.Add("Tekla refused to delete the temporary view '" + result.TemporaryView + "'; delete it by hand.");
+        }
+        catch (Exception ex)
+        {
+            result.Warnings.Add("Could not delete the temporary view '" + result.TemporaryView + "': " + ErrorText.Flatten(ex));
+        }
+        session.TemporaryView = null;
+        ReactivatePreviousView(session, result, onlyIfChanged: true);
+    }
+
+    private static void ReactivatePreviousView(CaptureSession session, ViewCaptureResult result, bool onlyIfChanged)
+    {
+        if (session.PreviousFrame == IntPtr.Zero) return;
+        try
+        {
+            if (onlyIfChanged)
+            {
+                var now = TeklaWindowCapture.Find(session.ModelPath, out _);
+                if (now?.Active?.Frame == session.PreviousFrame) return;
+            }
+            if (!TrySetActiveView(session.PreviouslyActiveView))
+                TeklaWindowCapture.ActivateMdiChild(session.MdiClient, session.PreviousFrame);
+            System.Threading.Thread.Sleep(150);
+            var after = TeklaWindowCapture.Find(session.ModelPath, out _);
+            result.ActiveViewRestored = after?.Active?.Frame == session.PreviousFrame;
+            if (!result.ActiveViewRestored)
+                result.Warnings.Add("The previously active view could not be made active again.");
+        }
+        catch (Exception ex)
+        {
+            result.Warnings.Add("Could not re-activate the previous view: " + ErrorText.Flatten(ex));
+        }
+    }
+
+    /// <summary>Puts back, in order: colours, clip plane, display type, camera, numbers, temporary view, active view.</summary>
+    private static void RestoreView(CaptureSession session, ViewCaptureResult result)
+    {
+        var view = session.View;
+        if (result.HighlightApplied || session.Ghosted || result.HiddenObjects > 0 || result.ColoredObjects > 0)
         {
             try { result.HighlightCleared = TSMUI.ModelObjectVisualization.ClearAllTemporaryStates(); }
             catch (Exception ex) { result.Warnings.Add("Could not clear the temporary colours: " + ErrorText.Flatten(ex)); }
         }
-        if (result.CameraChanged && camera != null && saved != null)
+        if (session.ClipPlane != null)
         {
             try
             {
-                saved.ApplyTo(camera);
-                result.CameraRestored = camera.Modify();
+                result.ClipPlaneRemoved = session.ClipPlane.Delete();
+                if (!result.ClipPlaneRemoved) result.Warnings.Add("Tekla refused to remove the clip plane (ClipPlane.Delete returned false).");
+            }
+            catch (Exception ex) { result.Warnings.Add("Could not remove the clip plane: " + ErrorText.Flatten(ex)); }
+        }
+
+        if (session.TemporaryView == null && view != null && session.OriginalDisplayType.HasValue)
+        {
+            // Restores the display type whatever changed it: our 3D switch, or Tekla turning a 3D view
+            // into a plane view after a straight-down camera (field report, lot 2).
+            try
+            {
+                if (view.Select() && view.DisplayType != session.OriginalDisplayType.Value)
+                {
+                    result.DisplayTypeChanged = true;
+                    view.DisplayType = session.OriginalDisplayType.Value;
+                    result.DisplayTypeRestored = view.Modify();
+                    if (!result.DisplayTypeRestored)
+                        result.Warnings.Add("Tekla refused to put the display type of '" + view.Name + "' back to " +
+                                            session.OriginalDisplayType.Value + ".");
+                    else if (session.Camera != null) session.Camera.Select();
+                }
+            }
+            catch (Exception ex) { result.Warnings.Add("Could not restore the display type: " + ErrorText.Flatten(ex)); }
+        }
+
+        if (session.TemporaryView == null && (result.CameraChanged || result.DisplayTypeChanged) &&
+            session.Camera != null && session.Saved != null)
+        {
+            try
+            {
+                session.Saved.ApplyTo(session.Camera);
+                result.CameraRestored = session.Camera.Modify();
                 if (!result.CameraRestored) result.Warnings.Add("Tekla refused to restore the camera (ViewCamera.Modify returned false).");
             }
             catch (Exception ex)
@@ -344,11 +672,67 @@ public sealed partial class TeklaModelService
                 result.Warnings.Add("Could not restore the camera: " + ErrorText.Flatten(ex));
             }
         }
-        if (result.LabelsDrawn && view != null)
+        if (result.LabelsDrawn && view != null && session.TemporaryView == null)
         {
             try { result.LabelsCleared = TSMUI.ViewHandler.RedrawView(view); }
             catch (Exception ex) { result.Warnings.Add("Could not redraw the view to remove the numbers: " + ErrorText.Flatten(ex)); }
         }
+
+        if (session.TemporaryView != null) CloseTemporaryView(session, result);
+        else if (result.ViewActivated) ReactivatePreviousView(session, result, onlyIfChanged: false);
+    }
+
+    private sealed class FamilyMatches
+    {
+        public List<TS.Identifier> Hidden = new List<TS.Identifier>();
+        public Dictionary<string, List<TS.Identifier>> Colored = new Dictionary<string, List<TS.Identifier>>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// One pass over the physical parts (the measured type chain), name and class only. A part in
+    /// a hide family is hidden and not coloured; otherwise the first colour family that matches it
+    /// colours it. Counts per family go to the result.
+    /// </summary>
+    private static FamilyMatches ResolveFamilies(TSM.Model model, ViewCaptureRequest request, ViewCaptureResult result)
+    {
+        var matches = new FamilyMatches();
+        var hideCounts = new int[request.Hide.Count];
+        var colorCounts = new int[request.Colors.Count];
+        foreach (var mo in EnumerateParts(model))
+        {
+            if (!(mo is TSM.Part part)) continue;
+            result.FamilyScanObjects++;
+            var name = part.Name;
+            var cls = part.Class;
+            var hidden = false;
+            for (var i = 0; i < request.Hide.Count; i++)
+            {
+                if (!CaptureSetup.Matches(request.Hide[i], name, cls)) continue;
+                hideCounts[i]++;
+                hidden = true;
+            }
+            if (hidden)
+            {
+                matches.Hidden.Add(part.Identifier);
+                continue;
+            }
+            for (var i = 0; i < request.Colors.Count; i++)
+            {
+                if (!CaptureSetup.Matches(request.Colors[i], name, cls)) continue;
+                colorCounts[i]++;
+                var key = request.Colors[i].Color ?? "#FF0000";
+                if (!matches.Colored.TryGetValue(key, out var list)) matches.Colored[key] = list = new List<TS.Identifier>();
+                list.Add(part.Identifier);
+                break;
+            }
+        }
+        for (var i = 0; i < request.Hide.Count; i++)
+            result.Families.Add(new CaptureFamilyCount { Action = "hide", Family = request.Hide[i].ToString(), Matched = hideCounts[i] });
+        for (var i = 0; i < request.Colors.Count; i++)
+            result.Families.Add(new CaptureFamilyCount { Action = "color", Family = request.Colors[i].ToString(), Matched = colorCounts[i] });
+        foreach (var empty in result.Families.Where(f => f.Matched == 0))
+            result.Warnings.Add("Family " + empty.Family + " (" + empty.Action + ") matched no part: check the name or class.");
+        return matches;
     }
 
     private static List<(TSM.ModelObject Mo, ModelObjectInfo Info)> ResolveCaptureTargets(

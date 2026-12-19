@@ -341,6 +341,28 @@ The Open API has no screenshot call (no member mentions one, 2021–2026). Probe
 - The server must run in the user's desktop session (a stdio child of the MCP client does); a
   service in session 0 cannot see Tekla's windows.
 
+One-call capture (fork lot 2, 2026-12-19) — compiled against 2021 and 2026, **not yet run live**
+(TODO(windows)):
+
+- `ModelObjectVisualization.SetTransparency(List<Identifier>, TemporaryTransparency.HIDDEN)` hides
+  families; it "restores permanent representation settings" of the objects it touches, so hiding
+  runs before colouring. `ClearAllTemporaryStates()` undoes both.
+- `ClipPlane { View, Location, UpVector }.Insert()` / `Delete()` — the view must be visible. Which
+  side of `UpVector` Tekla removes is undocumented: to be confirmed on the first live capture.
+- `View.DisplayType` (`DISPLAY_3D` / `DISPLAY_VIEW_PLANE`) + `View.Modify()` switch a plane view to 3D
+  for a `direction`, and put the ORIGINAL type back in the restore whatever changed it — field
+  report: after `direction=top` the user's "3D" view stayed a plane view and every later call
+  answered "'3D' is a plane view".
+- `ViewHandler.SetActiveView(View)` exists in 2026 but not in the 2021 baseline: called by
+  reflection, else `WM_MDIACTIVATE` on the MDI client. Field report: `ViewHandler.ShowView` on an
+  already open, covered view returned `false` and did nothing.
+- Temporary view: `new View { Name, ViewCoordinateSystem, DisplayCoordinateSystem, WorkArea,
+  ViewDepthUp/Down, DisplayType }.Insert()` + `ViewHandler.ShowView` → capture → `HideView` +
+  `Delete()`. `View.ViewProjection` is read-only in 2021, so the copy keeps Tekla's default projection.
+- Lead not used yet: `View.CreateSnapshot(filePath, SnapshotSettings, overwrite)` (2026, absent in
+  2021) renders a view to a file from Tekla itself — possibly without the view being on screen
+  (covered view, locked session: lot 7). Worth a live probe.
+
 ### Drawing capture (`tekla_capture_drawing`, issue #31)
 
 Probed read-only on Tekla 2021 (model 3155, GA drawing [268] on an A2 sheet 594×420, editor as the

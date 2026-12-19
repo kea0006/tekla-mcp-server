@@ -584,7 +584,16 @@ before it is serialized.
   window with the user's private file names instead of the model. Do not add it as a fallback.
 - **Only on-screen views.** `PrintWindow` returns the main window's composition, so an MDI view
   hidden behind another view comes back as whatever covers it. Covered/minimized views are refused
-  with the list of open views; never "bring a view forward" behind the user's back.
+  with the list of open views; never "bring a view forward" behind the user's back. The two
+  explicit exceptions are opt-in and restored: `activateView=true` (with `viewName`) brings that
+  view forward and re-activates the previous one; `temporaryView=true` captures in a view the
+  server creates, closes and deletes — even with `restore=false`.
+- **One call, everything restored (fork lot 2).** `box`, `hide`/`color` (families parsed and
+  matched in `Core/Rendering/CaptureSetup`, one pass over the parts chain, per-family counts) and
+  `clipPlane` are opt-in like zoom and highlight. The restore puts back, in order: temporary
+  states, clip plane, the ORIGINAL display type (whatever changed it), camera, numbers, temporary
+  view, active view — then reads the view again and reports `viewIdentical`/`viewDifferences`
+  (`CaptureSetup.Compare`). Keep that comparison: it is how a restore that did not restore shows.
 - **Side effects are brief and restored.** Zoom (`ViewHandler.ZoomToBoundingBox`), rotation
   (`ViewCamera`), highlight (`ModelObjectVisualization`) and numbers (`GraphicsDrawer.DrawText`,
   active view only) happen only when the agent passes targets/direction, and `restore=true` (default)

@@ -162,7 +162,10 @@ const string serverInstructions =
     "boxes or from the segmented polyline of a drawing part.\n\n" +
     "SEEING THE MODEL: look instead of guessing from coordinates. tekla_capture_view returns a " +
     "screenshot of the live Tekla view, optionally zoomed to and highlighting given GUIDs (a brief, " +
-    "restored change on the user's screen). tekla_render_schematic (BETA — an early, simplified " +
+    "restored change on the user's screen). In ONE call it can also frame a global box (box), hide " +
+    "or colour part families by name/class (hide, color), add a clip plane (clipPlane), bring a " +
+    "covered view forward (activateView) or work in a temporary view (temporaryView) — do not script " +
+    "ViewHandler/ModelObjectVisualization for that. tekla_render_schematic (BETA — an early, simplified " +
     "sketch that can look cluttered on dense models) draws a numbered plan/elevation/iso with real " +
     "grid labels and a legend with GUIDs, without touching Tekla. Use them to orient yourself, to " +
     "identify what the user points at, and to check what a write created before you report success. " +

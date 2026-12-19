@@ -126,9 +126,58 @@ public sealed partial class MockTeklaModelService
             MaxFocusObjects = Math.Max(1, request.MaxTargets),
             IncludeContext = true,
             ContextMarginMm = 1e7, // a real view shows the whole model around the targets
+            Region = request.Box,
         });
         result.MissingGuids = scene.MissingGuids;
         result.TargetsFound = scene.Items.Count(i => i.Focus);
+
+        // Hide / colour families: counted over the whole mock model (like the live part scan),
+        // applied to what the stand-in draws.
+        string? familyColor = null;
+        if (request.Hide.Count + request.Colors.Count > 0)
+        {
+            var hideCounts = new int[request.Hide.Count];
+            var colorCounts = new int[request.Colors.Count];
+            var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var colored = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var part in _objects.Where(o => PartTypeNames.Contains(o.Type)))
+            {
+                result.FamilyScanObjects++;
+                var isHidden = false;
+                for (var i = 0; i < request.Hide.Count; i++)
+                    if (CaptureSetup.Matches(request.Hide[i], part.Name, part.Class)) { hideCounts[i]++; isHidden = true; }
+                if (isHidden) { hidden.Add(part.Guid); continue; }
+                for (var i = 0; i < request.Colors.Count; i++)
+                {
+                    if (!CaptureSetup.Matches(request.Colors[i], part.Name, part.Class)) continue;
+                    colorCounts[i]++;
+                    colored[part.Guid] = request.Colors[i].Color ?? "#FF0000";
+                    break;
+                }
+            }
+            for (var i = 0; i < request.Hide.Count; i++)
+                result.Families.Add(new CaptureFamilyCount { Action = "hide", Family = request.Hide[i].ToString(), Matched = hideCounts[i] });
+            for (var i = 0; i < request.Colors.Count; i++)
+                result.Families.Add(new CaptureFamilyCount { Action = "color", Family = request.Colors[i].ToString(), Matched = colorCounts[i] });
+            foreach (var empty in result.Families.Where(f => f.Matched == 0))
+                result.Warnings.Add("Family " + empty.Family + " (" + empty.Action + ") matched no part: check the name or class.");
+            result.HiddenObjects = hidden.Count;
+            result.ColoredObjects = colored.Count;
+
+            scene.Items = scene.Items.Where(i => !hidden.Contains(i.Guid)).ToList();
+            if (colored.Count > 0 && !hasTargets)
+            {
+                // The stand-in has one highlight colour: coloured families become its focus.
+                foreach (var item in scene.Items) item.Focus = colored.ContainsKey(item.Guid);
+                familyColor = colored.Values.First();
+                if (colored.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+                    result.Warnings.Add("Mock backend: every coloured family is drawn in " + familyColor + " (one highlight colour).");
+            }
+        }
+        if (request.ClipPlane != null)
+            result.Warnings.Add("Mock backend: the clip plane is not simulated in the stand-in.");
+        if (request.ActivateView || request.TemporaryView)
+            result.Warnings.Add("Mock backend: activateView/temporaryView have nothing to act on (one mock view).");
 
         var width = Math.Max(320, Math.Min(request.MaxWidth, 1280));
         var render = SchematicRenderer.Render(scene, new SchematicRenderOptions
@@ -138,9 +187,9 @@ public sealed partial class MockTeklaModelService
             Height = Math.Max(240, Math.Min(request.MaxHeight, width * 3 / 4)),
             Labels = request.Labels ? "number" : "none",
             ColorBy = "class",
-            FitToFocus = hasTargets && request.Zoom,
-            ContextColored = !(hasTargets && request.Highlight && request.GhostOthers),
-            HighlightColor = hasTargets && request.Highlight ? "#E00000" : null,
+            FitToFocus = hasTargets && request.Zoom && request.Box == null,
+            ContextColored = familyColor == null && !(hasTargets && request.Highlight && request.GhostOthers),
+            HighlightColor = hasTargets && request.Highlight ? "#E00000" : familyColor,
             Banner = "MOCK BACKEND: schematic stand-in, not a Tekla screenshot",
         });
 

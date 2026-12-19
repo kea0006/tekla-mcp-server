@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using TeklaMcp.Core.Models;
+
+namespace TeklaMcp.Core.Rendering;
+
+/// <summary>
+/// Parsing and comparison shared by both backends of the one-call capture (fork lot 2): part
+/// families to hide or colour ("name:POTEAU; class:3=red"), a clip plane ("x,y,z,nx,ny,nz"), and
+/// the before/after comparison of a view's state that says whether restore really restored it.
+/// </summary>
+public static class CaptureSetup
+{
+    public const int MaxFamilies = 20;
+
+    private static readonly Dictionary<string, string> NamedColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["red"] = "#FF0000", ["rouge"] = "#FF0000",
+        ["green"] = "#00C000", ["vert"] = "#00C000",
+        ["blue"] = "#0050FF", ["bleu"] = "#0050FF",
+        ["yellow"] = "#FFE000", ["jaune"] = "#FFE000",
+        ["orange"] = "#FF8000",
+        ["magenta"] = "#FF00FF",
+        ["cyan"] = "#00E0E0",
+        ["purple"] = "#8000C0", ["violet"] = "#8000C0",
+        ["brown"] = "#8B4513", ["marron"] = "#8B4513",
+        ["pink"] = "#FF80C0", ["rose"] = "#FF80C0",
+        ["white"] = "#FFFFFF", ["blanc"] = "#FFFFFF",
+        ["black"] = "#000000", ["noir"] = "#000000",
+        ["grey"] = "#808080", ["gray"] = "#808080", ["gris"] = "#808080",
+    };
+
+    /// <summary>
+    /// Parses "name:POTEAU; class:12; name:LIT*" (hide) or "name:ARBALETRIER=red; class:3=#0080FF"
+    /// (colour, <paramref name="withColor"/>). Separators: ';' or newline. A bare value means name.
+    /// </summary>
+    public static bool TryParseFamilies(string? text, bool withColor, out List<PartFamily> families, out string error)
+    {
+        families = new List<PartFamily>();
+        error = "";
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        foreach (var raw in text!.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var item = raw.Trim();
+            if (item.Length == 0) continue;
+            string? color = null;
+            if (withColor)
+            {
+                var eq = item.LastIndexOf('=');
+                if (eq < 0)
+                {
+                    error = "Colour family '" + item + "' has no colour: write it as 'name:ARBALETRIER=red' or 'class:3=#FF8000'.";
+                    return false;
+                }
+                if (!TryParseColor(item.Substring(eq + 1), out var hex))
+                {
+                    error = "Colour '" + item.Substring(eq + 1).Trim() + "' is not understood: use #RRGGBB or one of " +
+                            string.Join(", ", NamedColors.Keys.Where(k => k == k.ToLowerInvariant()).Take(13)) + ".";
+                    return false;
+                }
+                color = hex;
+                item = item.Substring(0, eq).Trim();
+            }
+            var kind = "name";
+            var pattern = item;
+            var colon = item.IndexOf(':');
+            if (colon > 0)
+            {
+                kind = item.Substring(0, colon).Trim().ToLowerInvariant();
+                pattern = item.Substring(colon + 1).Trim();
+            }
+            if (kind == "nom") kind = "name";
+            if (kind == "classe") kind = "class";
+            if (kind != "name" && kind != "class")
+            {
+                error = "Family '" + raw.Trim() + "': use name:<part name> or class:<class number>.";
+                return false;
+            }
+            if (pattern.Length == 0)
+            {
+                error = "Family '" + raw.Trim() + "' has an empty " + kind + ".";
+                return false;
+            }
+            families.Add(new PartFamily { Kind = kind, Pattern = pattern, Color = color });
+        }
+        if (families.Count > MaxFamilies)
+        {
+            error = "At most " + MaxFamilies + " families per list (got " + families.Count + ").";
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>True when a part with this name and class belongs to the family.</summary>
+    public static bool Matches(PartFamily family, string? name, string? partClass)
+    {
+        var value = family.Kind == "class" ? partClass : name;
+        if (value == null) return false;
+        var v = value.Trim();
+        var p = family.Pattern.Trim();
+        if (p.IndexOf('*') < 0) return string.Equals(v, p, StringComparison.OrdinalIgnoreCase);
+        var regex = "^" + string.Join(".*", p.Split('*').Select(Regex.Escape)) + "$";
+        return Regex.IsMatch(v, regex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    /// <summary>"#RRGGBB", "RRGGBB" or a colour name (English or French) → "#RRGGBB".</summary>
+    public static bool TryParseColor(string? text, out string hex)
+    {
+        hex = "";
+        var t = (text ?? "").Trim();
+        if (NamedColors.TryGetValue(t, out var named))
+        {
+            hex = named;
+            return true;
+        }
+        if (t.StartsWith("#")) t = t.Substring(1);
+        if (t.Length == 6 && int.TryParse(t, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
+        {
+            hex = "#" + t.ToUpperInvariant();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>"#RRGGBB" → red, green, blue in 0..1 (Tekla's Color).</summary>
+    public static void ToRgb01(string hex, out double r, out double g, out double b)
+    {
+        var t = hex.TrimStart('#');
+        r = int.Parse(t.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+        g = int.Parse(t.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+        b = int.Parse(t.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+    }
+
+    /// <summary>"x,y,z,nx,ny,nz" (global mm, any of , ; space as separators) → point + unit normal.</summary>
+    public static bool TryParsePlane(string? text, out ClipPlaneSpec plane, out string error)
+    {
+        plane = new ClipPlaneSpec();
+        error = "";
+        var parts = (text ?? "").Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        var values = new List<double>();
+        foreach (var p in parts)
+        {
+            if (!double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+            {
+                error = "Clip plane value '" + p + "' is not a number.";
+                return false;
+            }
+            values.Add(v);
+        }
+        if (values.Count != 6)
+        {
+            error = "clipPlane needs 6 numbers 'x,y,z,nx,ny,nz': a point on the plane (global mm) and its normal; got " +
+                    values.Count + ".";
+            return false;
+        }
+        var length = Math.Sqrt(values[3] * values[3] + values[4] * values[4] + values[5] * values[5]);
+        if (length < 1e-9)
+        {
+            error = "The clip plane normal (nx,ny,nz) is zero.";
+            return false;
+        }
+        plane.Point = new Point3D(values[0], values[1], values[2]);
+        plane.Normal = new Point3D(values[3] / length, values[4] / length, values[5] / length);
+        return true;
+    }
+
+    /// <summary>
+    /// What differs between the state of a view before a capture and after its restore. Empty =
+    /// identical within tolerance (0.5 mm on the camera location, 1e-3 on unit vectors, 0.1 % on
+    /// the zoom factor).
+    /// </summary>
+    public static List<string> Compare(ViewStateSnapshot before, ViewStateSnapshot after)
+    {
+        var diffs = new List<string>();
+        if (!string.Equals(before.DisplayType, after.DisplayType, StringComparison.Ordinal))
+            diffs.Add("display type " + before.DisplayType + " → " + after.DisplayType);
+        if (before.ClipPlanes != after.ClipPlanes)
+            diffs.Add("clip planes " + before.ClipPlanes + " → " + after.ClipPlanes);
+        if (!string.Equals(before.ActiveView, after.ActiveView, StringComparison.Ordinal))
+            diffs.Add("active view '" + before.ActiveView + "' → '" + after.ActiveView + "'");
+        var openBefore = string.Join("|", before.OpenViews.OrderBy(v => v, StringComparer.Ordinal));
+        var openAfter = string.Join("|", after.OpenViews.OrderBy(v => v, StringComparer.Ordinal));
+        if (openBefore != openAfter)
+            diffs.Add("open views [" + string.Join(", ", before.OpenViews) + "] → [" + string.Join(", ", after.OpenViews) + "]");
+
+        var a = before.Camera;
+        var b = after.Camera;
+        if ((a == null) != (b == null))
+            diffs.Add("camera " + (a == null ? "unreadable before" : "unreadable after"));
+        else if (a != null && b != null)
+        {
+            if (Distance(a.Location, b.Location) > 0.5) diffs.Add("camera location");
+            if (Distance(a.Direction, b.Direction) > 1e-3) diffs.Add("camera direction");
+            if (Distance(a.Up, b.Up) > 1e-3) diffs.Add("camera up vector");
+            var scale = Math.Max(Math.Abs(a.ZoomFactor), 1e-9);
+            if (Math.Abs(a.ZoomFactor - b.ZoomFactor) / scale > 1e-3) diffs.Add("zoom factor " + a.ZoomFactor + " → " + b.ZoomFactor);
+            if (Math.Abs(a.FieldOfView - b.FieldOfView) > 1e-3) diffs.Add("field of view");
+            if (a.Perspective != b.Perspective) diffs.Add("projection (perspective/orthogonal)");
+        }
+        return diffs;
+    }
+
+    private static double Distance(Point3D p, Point3D q)
+    {
+        var dx = p.X - q.X;
+        var dy = p.Y - q.Y;
+        var dz = p.Z - q.Z;
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}

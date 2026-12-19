@@ -42,6 +42,75 @@ public sealed class ViewCaptureRequest
 
     /// <summary>Longest wait for Tekla to redraw after a camera/colour change.</summary>
     public int SettleMilliseconds { get; set; } = 2500;
+
+    /// <summary>Frame the view on this global box (mm) instead of on the targets.</summary>
+    public Box3D? Box { get; set; }
+
+    /// <summary>Part families to hide for the capture (temporary transparency HIDDEN).</summary>
+    public List<PartFamily> Hide { get; set; } = new List<PartFamily>();
+
+    /// <summary>Part families to colour for the capture (temporary state), each with its colour.</summary>
+    public List<PartFamily> Colors { get; set; } = new List<PartFamily>();
+
+    /// <summary>Optional clip plane inserted in the view for the capture, removed afterwards.</summary>
+    public ClipPlaneSpec? ClipPlane { get; set; }
+
+    /// <summary>
+    /// With <see cref="ViewName"/>: bring that view to the front first when it is hidden behind
+    /// another view, and make the previously active view active again afterwards.
+    /// </summary>
+    public bool ActivateView { get; set; }
+
+    /// <summary>
+    /// Capture in a temporary 3D view created for the occasion (copied from the named or active
+    /// view), closed and deleted afterwards, so the user's views are never touched.
+    /// </summary>
+    public bool TemporaryView { get; set; }
+}
+
+/// <summary>A family of parts picked by name or class, optionally with a colour (capture setup).</summary>
+public sealed class PartFamily
+{
+    /// <summary>"name" or "class".</summary>
+    public string Kind { get; set; } = "name";
+
+    /// <summary>Exact value, case-insensitive; '*' matches any run of characters.</summary>
+    public string Pattern { get; set; } = "";
+
+    /// <summary>Colour as #RRGGBB (colour families only).</summary>
+    public string? Color { get; set; }
+
+    /// <summary>The spec as written back ("name:POTEAU", "class:3=#FF0000").</summary>
+    public override string ToString() => Kind + ":" + Pattern + (Color != null ? "=" + Color : "");
+}
+
+/// <summary>A clip plane: a point on it and its normal (global mm), as Tekla's ClipPlane Location/UpVector.</summary>
+public sealed class ClipPlaneSpec
+{
+    public Point3D Point { get; set; } = new Point3D();
+    public Point3D Normal { get; set; } = new Point3D();
+}
+
+/// <summary>How many parts a hide/colour family matched.</summary>
+public sealed class CaptureFamilyCount
+{
+    /// <summary>"hide" or "color".</summary>
+    public string Action { get; set; } = "";
+    public string Family { get; set; } = "";
+    public int Matched { get; set; }
+}
+
+/// <summary>What the user sees of a view: compared before and after a capture with restore=true.</summary>
+public sealed class ViewStateSnapshot
+{
+    public string ViewName { get; set; } = "";
+
+    /// <summary>DISPLAY_3D or DISPLAY_VIEW_PLANE.</summary>
+    public string DisplayType { get; set; } = "";
+    public ViewCameraInfo? Camera { get; set; }
+    public int ClipPlanes { get; set; }
+    public string ActiveView { get; set; } = "";
+    public List<string> OpenViews { get; set; } = new List<string>();
 }
 
 /// <summary>Camera of a Tekla model view as read by <c>ViewCamera.Select()</c>.</summary>
@@ -111,6 +180,40 @@ public sealed class ViewCaptureResult
     public long CaptureMilliseconds { get; set; }
 
     public List<CaptureLegendEntry> Legend { get; set; } = new List<CaptureLegendEntry>();
+
+    /// <summary>Hide/colour families with what each matched.</summary>
+    public List<CaptureFamilyCount> Families { get; set; } = new List<CaptureFamilyCount>();
+    public int HiddenObjects { get; set; }
+    public int ColoredObjects { get; set; }
+
+    /// <summary>Parts examined to resolve the families.</summary>
+    public int FamilyScanObjects { get; set; }
+
+    public bool ClipPlaneApplied { get; set; }
+    public bool ClipPlaneRemoved { get; set; }
+
+    /// <summary>The named view was brought to the front (activateView).</summary>
+    public bool ViewActivated { get; set; }
+    public bool ActiveViewRestored { get; set; }
+
+    /// <summary>Name of the temporary view captured in (temporaryView), when one was created.</summary>
+    public string? TemporaryView { get; set; }
+    public bool TemporaryViewRemoved { get; set; }
+
+    /// <summary>The view was switched between plane and 3D for the capture (direction on a plane view).</summary>
+    public bool DisplayTypeChanged { get; set; }
+    public bool DisplayTypeRestored { get; set; }
+
+    /// <summary>The user's view before the capture and after the restore (live backend, restore=true).</summary>
+    public ViewStateSnapshot? ViewStateBefore { get; set; }
+    public ViewStateSnapshot? ViewStateAfter { get; set; }
+
+    /// <summary>True when before and after match; null when not compared.</summary>
+    public bool? ViewIdentical { get; set; }
+
+    /// <summary>What differs between before and after, when something does.</summary>
+    public List<string> ViewDifferences { get; set; } = new List<string>();
+
     public string? Message { get; set; }
     public List<string> Warnings { get; set; } = new List<string>();
 

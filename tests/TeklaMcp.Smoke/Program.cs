@@ -127,6 +127,28 @@ await using (var client = await Connect(new Dictionary<string, string?>
     Require(mockTrustText.Contains("\"success\":false") && mockTrustText.Contains("could not be identified"),
         "tekla_open_trust_session opened without an identified Tekla process: " + mockTrustText);
 
+    // The schemas announce the lot 1 / lot 2 parameters (a client that cached an older tools/list
+    // must reload it to see them).
+    RequireSchemaProperty(tools, "tekla_run_csharp", "trustSessionToken");
+    Require(tools.Single(t => t.Name == "tekla_run_csharp").Description!.Contains("trustSessionToken"),
+        "tekla_run_csharp description does not announce trustSessionToken.");
+    foreach (var property in new[] { "box", "hide", "color", "clipPlane", "activateView", "temporaryView" })
+        RequireSchemaProperty(tools, "tekla_capture_view", property);
+    var oneCallCapture = await client.CallToolAsync("tekla_capture_view", new Dictionary<string, object?>
+    {
+        ["box"] = "-1000,-1000,-1000,20000,20000,10000",
+        ["hide"] = "name:COLUMN; name:BRACE; class:7",
+        ["color"] = "name:ARCH=orange",
+    }, cancellationToken: timeout.Token);
+    var oneCallText = Text(oneCallCapture);
+    Require(oneCallCapture.IsError != true && oneCallText.Contains("\"hiddenObjects\":12") &&
+            oneCallText.Contains("\"coloredObjects\":1"),
+        "One-call capture (box + 3 hidden families + colour) failed on the mock: " + oneCallText);
+    var badColor = await TryCall(client, "tekla_capture_view",
+        new Dictionary<string, object?> { ["color"] = "name:ARCH" });
+    Require(badColor != null && badColor.Contains("no colour"),
+        "tekla_capture_view accepted a colour family without a colour: " + badColor);
+
     // Issue #49 F7: missing GUID must return an explicit JSON object, never an empty response.
     var missingGuidText = await CallText(client, "tekla_get_object_by_guid",
         new Dictionary<string, object?> { ["guid"] = "00000000-0000-0000-0000-000000000000" });
@@ -236,6 +258,13 @@ async Task<McpClient> Connect(Dictionary<string, string?> environment)
         StandardErrorLines = line => Console.Error.WriteLine("[server] " + line),
     });
     return await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+}
+
+void RequireSchemaProperty(IList<McpClientTool> list, string tool, string property)
+{
+    var schema = list.Single(t => t.Name == tool).JsonSchema;
+    Require(schema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(property, out _),
+        tool + " input schema does not declare '" + property + "'.");
 }
 
 async Task<string> CallText(McpClient client, string tool, Dictionary<string, object?>? arguments)
