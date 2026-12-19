@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using ModelContextProtocol.Server;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Checks;
 using TeklaMcp.Core.Models;
 
 namespace TeklaMcp.Server.Tools;
@@ -112,5 +114,91 @@ public static class ModelQaTools
     {
         try { return model.GetConnectionInfo().Backend; }
         catch { return ""; }
+    }
+    private static PartFilter Filter(string? name, string? @class, string? profile, string? guids, bool useSelection) =>
+        new PartFilter
+        {
+            Name = name,
+            Class = @class,
+            Profile = profile,
+            Guids = (guids ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(g => g.Trim()).Where(g => g.Length > 0).ToList(),
+            UseSelection = useSelection,
+        };
+
+    [McpServerTool(Name = "tekla_check_member_ends", ReadOnly = true, OpenWorld = false)]
+    [Description(
+        "Setting-out check (contrôle d'épure) of member ends against their supports, on the real part " +
+        "solids (cuts and fittings included). For every end of every member (a part with a reference " +
+        "line, e.g. name NERVURE) it finds the nearest support (e.g. NOUE CENTRALE) and reports, in mm: " +
+        "gap (end stops short of the support), overlap (end runs into it), void (part of the end face " +
+        "bearing on nothing: overhang in mm and % of the face), not_plumb (end face not parallel to the " +
+        "support face: mm across the face and degrees), no_support (no support within searchDistance), " +
+        "and crosses (the member passes through a support or a neighbouring member: depth, volume). " +
+        "Defects come sorted by severity (high ≥ 20 mm, medium ≥ 5 mm, low) then size, each with a " +
+        "one-line text, the end (start/end of the reference line), the location and the other part. " +
+        "Names match EXACTLY (case-insensitive) unless they contain '*' (e.g. 'NOUE*'). Read-only. " +
+        "Each part costs one solid read: keep the families to a few hundred parts (maxParts).")]
+    public static MemberEndCheckResult CheckMemberEnds(
+        ITeklaModelService model,
+        [Description("Member part name, exact or with '*' wildcards, e.g. 'NERVURE'.")] string? memberName = null,
+        [Description("Member class, exact.")] string? memberClass = null,
+        [Description("Member profile substring.")] string? memberProfile = null,
+        [Description("Member GUIDs, comma-separated.")] string? memberGuids = null,
+        [Description("Members = the current Tekla selection.")] bool membersFromSelection = false,
+        [Description("Support part name, exact or with '*' wildcards, e.g. 'NOUE CENTRALE'.")] string? supportName = null,
+        [Description("Support class, exact.")] string? supportClass = null,
+        [Description("Support profile substring.")] string? supportProfile = null,
+        [Description("Support GUIDs, comma-separated.")] string? supportGuids = null,
+        [Description("Below this a gap/overlap/overhang is ignored, mm. Default 1.")] double toleranceMm = 1.0,
+        [Description("An end farther than this from every support rests on nothing, mm. Default 300.")] double searchDistanceMm = 300.0,
+        [Description("Out-of-plumb across the end face above this is a defect, mm. Default 2.")] double plumbToleranceMm = 2.0,
+        [Description("Also look for members passing through a support or a neighbour. Default true.")] bool checkCrossings = true,
+        [Description("Cap on members and on supports read. Default 300.")] int maxParts = 300,
+        [Description("Also list every end with its measured values. Default false.")] bool includeOkEnds = false)
+    {
+        return MemberEndChecker.Run(model, new MemberEndCheckRequest
+        {
+            Members = Filter(memberName, memberClass, memberProfile, memberGuids, membersFromSelection),
+            Supports = Filter(supportName, supportClass, supportProfile, supportGuids, false),
+            ToleranceMm = toleranceMm,
+            SearchDistanceMm = searchDistanceMm,
+            PlumbToleranceMm = plumbToleranceMm,
+            CheckCrossings = checkCrossings,
+            MaxParts = maxParts,
+            IncludeOkEnds = includeOkEnds,
+        });
+    }
+
+    [McpServerTool(Name = "tekla_check_clashes", ReadOnly = true, OpenWorld = false)]
+    [Description(
+        "Clash check between two part filters (or among the parts of one filter when B is empty), on the " +
+        "real part solids: for every pair whose boxes overlap, how deep one part goes into the other (mm) " +
+        "and the overlapping volume (cm³), with a location. Faces that only touch are not clashes " +
+        "(tolerance). Sorted deepest first. Names match EXACTLY unless they contain '*'. Read-only. " +
+        "Depth and volume are sampled estimates; each part costs one solid read (maxParts).")]
+    public static ClashCheckResult CheckClashes(
+        ITeklaModelService model,
+        [Description("Filter A: part name, exact or with '*'.")] string? nameA = null,
+        [Description("Filter A: class, exact.")] string? classA = null,
+        [Description("Filter A: profile substring.")] string? profileA = null,
+        [Description("Filter A: GUIDs, comma-separated.")] string? guidsA = null,
+        [Description("Filter A = the current Tekla selection.")] bool aFromSelection = false,
+        [Description("Filter B: part name, exact or with '*'. Leave B empty to check A against itself.")] string? nameB = null,
+        [Description("Filter B: class, exact.")] string? classB = null,
+        [Description("Filter B: profile substring.")] string? profileB = null,
+        [Description("Filter B: GUIDs, comma-separated.")] string? guidsB = null,
+        [Description("Penetration below this is contact, mm. Default 1.")] double toleranceMm = 1.0,
+        [Description("Cap on parts read per filter. Default 300.")] int maxParts = 300,
+        [Description("Clashes listed (all are counted). Default 100.")] int maxResults = 100)
+    {
+        return ClashChecker.Run(model, new ClashCheckRequest
+        {
+            A = Filter(nameA, classA, profileA, guidsA, aFromSelection),
+            B = Filter(nameB, classB, profileB, guidsB, false),
+            ToleranceMm = toleranceMm,
+            MaxParts = maxParts,
+            MaxResults = maxResults,
+        });
     }
 }

@@ -105,6 +105,8 @@ Where to find things (verify with `ls` — this list is a map, not a contract):
 | model save/open | `ModelPaths` | `.ModelFile.cs` | `TeklaModelFileService.cs` |
 | environment (advanced options, catalogs, API-reference source) | `CatalogListing` | `.Environment.cs` | `TeklaEnvironmentService.cs` |
 | part solids | `Geometry/SolidMath.cs` (`SolidMath`, `SolidBuilder`) | `.Solid.cs` | `TeklaSolidService.cs` |
+| member-end + clash checks | `Checks/*` (`CheckPartLoader`, `MemberEndAnalyzer`, `ClashMath`), `Geometry/SolidShape` — compose `FindObjects` + `GetPartSolids`, no backend method | `.Solid.cs` (oriented-box solids for created parts) | — |
+| connections from a file | `FileExchange/ConnectionFileImport.cs` (parser, `PartReferenceResolver` for `NAME@x,y,z`, runner) | `.FileExchange.cs` | `TeklaFileExchangeService.cs` + `CreateConnections` |
 | curve geometry | `Geometry/CurveMath` | `.CurveGeometry.cs` | `TeklaCurveGeometryService.cs` |
 | file exchange | `FileExchange/*` (`FilePathPolicy`, `ExportRunner`, `UdaImportRunner`, readers/writers) | `.FileExchange.cs` | `TeklaFileExchangeService.cs` |
 | reference models / IFC | `Ifc/IfcPlacementReader`, `Ifc/ReferencePlacementTransform` | `MockTeklaModelService.cs` | `TeklaModelService.cs` |
@@ -128,14 +130,14 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
 | `ModelAssemblyTools.cs` | assembly list/count/parts |
 | `ModelAttributeTools.cs` | `tekla_find_attributes_by_value`, `tekla_discover_udas` |
 | `ModelPropertyTools.cs` | `tekla_get_properties` |
-| `ModelQaTools.cs` | `tekla_find_modeling_issues` |
+| `ModelQaTools.cs` | `tekla_find_modeling_issues`, `tekla_check_member_ends`, `tekla_check_clashes` |
 | `ModelUdaTools.cs` | get/set object UDAs, `tekla_set_udas_by_filter` |
 | `ModelWriteTools.cs` | create beam(s)/column/plate, modify part(s), swap handles, delete |
 | `ModelGeneratorTools.cs` | grid-based generators and fixers (`generate_frame`, `straighten_columns`, …) |
 | `ModelConnectionTools.cs` | list/find/modify/create/copy connections, `tekla_create_component`, profile-connection analysis |
 | `ModelGeometryTools.cs` | grids, `resolve_point`, `get_part_curve_geometry`, `get_part_solid` |
 | `ModelReferenceTools.cs` | `tekla_get_reference_geometry` |
-| `ModelFileExchangeTools.cs` | `export_parts_file`, `set_udas_from_file`, `export_reference_objects_file` |
+| `ModelFileExchangeTools.cs` | `export_parts_file`, `set_udas_from_file`, `create_parts_from_file`, `create_connections_from_file`, `export_reference_objects_file` |
 | `ModelEnvironmentTools.cs` | `tekla_get_advanced_options`, `tekla_list_catalog` |
 | `ModelLifecycleTools.cs` | `tekla_save_model`, `tekla_open_model` |
 | `ModelVisualTools.cs` | `tekla_capture_view`, `tekla_render_schematic` (image + JSON answers) |
@@ -170,7 +172,7 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
    short overview: it lists toolsets, not tools — keep per-tool detail in `docs/tools.md`.
 6. **Bump the smoke's tool count.** `tests/TeklaMcp.Smoke` asserts the EXACT number of registered
    tools, passed as its second argument in BOTH `.github/workflows/ci.yml` and
-   `.github/workflows/release.yml` (currently `121`). Adding or removing a tool without changing
+   `.github/workflows/release.yml` (currently `124`). Adding or removing a tool without changing
    both fails CI. Keep workflows, the documented counts and `tools/list` equal.
 7. Add the user-facing change to `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and tests in
    `tests/TeklaMcp.Tests` for any Core/Mock/Scripting logic.

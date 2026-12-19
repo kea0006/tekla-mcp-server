@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (0.9.1-kea.3)
+
+- `tekla_create_connections_from_file`: insert connections in series from a jsonl/csv file — system
+  component by number (144 …) or custom component by name; parts by GUID or `NAME@x,y,z` (the part of
+  that name nearest to the point, refused when too far or tied); typed attributes (`attr:`, `attrInt:`,
+  `attrString:`) read back after the commit; `replace=true` deletes the same component on the same
+  pair first and leaves other components alone. Preview by default; apply reports each row's
+  connection status colour (green / yellow / red).
+- `tekla_check_member_ends`: setting-out check of member ends against supports on the part solids —
+  gap, overlap, part of the end face bearing on nothing (mm and %), out of plumb (mm, °), no support,
+  and members passing through a support or a neighbour; defects sorted by severity. Read-only.
+- `tekla_check_clashes`: penetration depth and overlap volume between two part filters. Read-only.
+- `CreateConnections` (`tekla_create_connection`…) accepts `Attributes` and `ReplaceSameComponentOnly`,
+  and notes a component number missing from the catalog.
+- Mock: parts made by `CreateParts` get an oriented-box solid from their profile, so geometric checks
+  can be tested without Tekla.
+
 ### Added
 
 - `tekla_create_parts_from_file`: row links — `id`, `weldTo` (add the part to another part's

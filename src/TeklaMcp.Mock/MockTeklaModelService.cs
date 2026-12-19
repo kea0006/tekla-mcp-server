@@ -744,6 +744,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
 
             if (!apply) continue;
             _objects.Add(info);
+            _boxSolids.Add(guid);
             var udas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["MCP_ORIGIN"] = "mcp:create",
@@ -866,6 +867,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
             // node-type swap is delete + insert. Mirror that here.
             var doomed = spec.ReplaceExisting
                 ? FindComponentsOnPair(spec.PrimaryGuid, spec.SecondaryGuids)
+                    .Where(c => !spec.ReplaceSameComponentOnly || SameComponent(c, spec)).ToList()
                 : new List<ComponentInfo>();
             plannedReplacements += doomed.Count;
 
@@ -905,6 +907,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
                   " existing component(s) on the targeted pair(s) before inserting."
                 : "Replace mode: " + plannedReplacements +
                   " existing component(s) on the targeted pair(s) would be deleted first.";
+        if (specs.Any(sp => sp.ReplaceExisting)) result.PlannedReplaceCount = plannedReplacements;
 
         return result;
     }
@@ -973,6 +976,12 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
         }
         return result;
     }
+
+    /// <summary>Same component: same number, or same name for a custom one (number &lt; 0).</summary>
+    private static bool SameComponent(ComponentInfo existing, ConnectionSpec spec) =>
+        spec.Number > 0
+            ? existing.Number == spec.Number
+            : string.Equals((existing.Name ?? "").Trim(), (spec.Name ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
 
     private List<ComponentInfo> FindComponentsOnPair(
         string primaryGuid, IReadOnlyList<string> secondaryGuids) =>
@@ -2254,6 +2263,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
             info.LengthMm = Math.Round(len, 1);
             info.WeightKg = Math.Round(len / 1000.0 * 50.0, 1); // nominal synthetic density
             Recenter(info);
+            SetBoxBounds(info);
         }
         else if (spec.Contour != null && spec.Contour.Count > 0)
         {

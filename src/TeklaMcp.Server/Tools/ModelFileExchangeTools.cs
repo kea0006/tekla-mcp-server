@@ -199,6 +199,50 @@ public static class ModelFileExchangeTools
             IncludeGuids = includeGuids,
         }));
 
+    [McpServerTool(Name = "tekla_create_connections_from_file", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+    [Description(
+        "Insert many connections at once from a jsonl/csv file — e.g. an end plate (144) on every rib of a " +
+        "roof. One row = one connection, flat columns:\n" +
+        "component (required): system component number (144) or the name of a custom component; " +
+        "name (optional, with a number); primary: GUID or 'NAME@x,y,z'; secondaries: one or more GUIDs or " +
+        "'NAME@x,y,z' separated by ';'. 'NAME@x,y,z' = the part with exactly that name nearest to the point " +
+        "(its reference line, global mm) — it must be within referenceToleranceMm and not tied with another. " +
+        "upVector 'x,y,z'; autoDirection (NA, BASIC…); attributesFile (saved attributes, loaded first); " +
+        "attr:NAME (number → set as a double, text → as a string), attrInt:NAME (integer options), " +
+        "attrString:NAME; replace (true/false, per row).\n" +
+        "Example row: {\"component\":\"144\",\"primary\":\"ARBALETRIER@0,0,6000\"," +
+        "\"secondaries\":\"NERVURE@0,1200,6000\",\"attr:tpl1\":\"15\",\"attrInt:nb\":\"2\"}.\n" +
+        "REPLACE: replace=true first deletes the components of the SAME component (same number, or same " +
+        "name) already on the same primary/secondary pair; other components stay.\n" +
+        "SAFETY: apply=false by default — the preview resolves every reference (rows[].references) and checks " +
+        "the parts exist and the component number is in the catalog. A page with an invalid row inserts " +
+        "nothing. Then apply=true: one insert per row; each row reports its connection id and status colour " +
+        "(green/yellow/red = Tekla's connection symbol), totals in green/yellow/red. Attributes are read " +
+        "back: a value Tekla did not take is an error line. Every connection gets MCP_ORIGIN.\n" +
+        "PAGING: pass maxObjects (~50 connections per call; a component runs inside Tekla) and, while " +
+        "truncated=true, repeat with cursor=nextCursor and the same arguments. The file must sit under an " +
+        "allowed root (TEKLA_MCP_FILE_ROOT; by default %LOCALAPPDATA%\\TeklaMcp\\exchange and the model folder).")]
+    public static ConnectionFileCreateResult CreateConnectionsFromFile(
+        ITeklaModelService model,
+        [Description("Absolute path of the input file (jsonl or csv).")] string path,
+        [Description("Safety switch: set true to insert. Default false = preview only.")] bool apply = false,
+        [Description("Delete components of the same component already on the same pair first. Default false.")] bool replace = false,
+        [Description("A NAME@x,y,z reference must find its part within this distance, mm. Default 500.")] double referenceToleranceMm = 500,
+        [Description("File format: 'jsonl' or 'csv'. Empty = inferred from the extension.")] string? format = null,
+        [Description("Cap the number of file rows processed in this call.")] int? maxObjects = null,
+        [Description("Continuation cursor from the previous page's nextCursor.")] string? cursor = null,
+        [Description(ToolHelpers.ExpectedModelPathDescription)] string? expectedModelPath = null)
+        => ToolHelpers.Write(model, expectedModelPath, () => model.CreateConnectionsFromFile(new ConnectionFileCreateRequest
+        {
+            Path = path,
+            Format = format,
+            Apply = apply,
+            Replace = replace,
+            ReferenceToleranceMm = referenceToleranceMm,
+            MaxObjects = maxObjects,
+            Cursor = cursor,
+        }));
+
     [McpServerTool(Name = "tekla_export_reference_objects_file", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description(
         "Export reference-model (IFC) objects TO A FILE ON DISK: external IFC GUID, entity, name, " +

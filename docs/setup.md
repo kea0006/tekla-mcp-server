@@ -146,7 +146,7 @@ environment.
 ### Read-only mode and toolsets
 
 **`TEKLA_MCP_READ_ONLY=1`** is for an agent that may look but not touch. The server then lists
-only the 50 tools annotated `readOnlyHint=true` — no model or drawing writes, no
+only the 52 tools annotated `readOnlyHint=true` — no model or drawing writes, no
 `tekla_run_csharp` (whether a script mutates is decided by a syntax check, which read-only mode
 does not rely on), no selection or model-view capture, no file exports, no `tekla_report_gap`. It is
 also enforced at runtime, not only by hiding tools: every write wrapper, the script tool and the
@@ -163,8 +163,8 @@ mode for that.
 |---|---|---|
 | `core` | 4 | `tekla_get_connection_info`, `tekla_get_model_summary`, `tekla_get_numbering_status`, `tekla_report_gap` — always on |
 | `model` | 42 | queries, properties, geometry, grids, reference models, assemblies, environment, UDAs, part/connection/component writes, generators, model save/open |
-| `analytics` | 10 | count / sum / group / distinct values, material breakdown, attribute search and UDA discovery, QA checks, selection, table export |
-| `files` | 4 | `tekla_export_parts_file`, `tekla_set_udas_from_file`, `tekla_create_parts_from_file`, `tekla_export_reference_objects_file` |
+| `analytics` | 12 | count / sum / group / distinct values, material breakdown, attribute search and UDA discovery, QA checks, member-end and clash checks, selection, table export |
+| `files` | 5 | `tekla_export_parts_file`, `tekla_set_udas_from_file`, `tekla_create_parts_from_file`, `tekla_create_connections_from_file`, `tekla_export_reference_objects_file` |
 | `drawings` | 54 | every drawing tool, `tekla_capture_drawing` included (about 82k characters on its own) |
 | `scripting` | 5 | `tekla_run_csharp`, `tekla_check_csharp`, API reference search and docs |
 | `visual` | 2 | `tekla_capture_view`, `tekla_render_schematic` |

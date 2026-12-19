@@ -74,6 +74,12 @@ public sealed class WriteResult
     /// <summary>Parts added to another part's assembly (weldTo); null when none were asked.</summary>
     public int? AssemblyLinkCount { get; set; }
 
+    /// <summary>
+    /// Connection creates with replace: existing components the preview found on the pair(s),
+    /// i.e. what apply would delete first. Null when replace was not asked.
+    /// </summary>
+    public int? PlannedReplaceCount { get; set; }
+
     /// <summary>Per-item errors, if any.</summary>
     public List<string> Errors { get; set; } = new List<string>();
 

@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **121 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **124 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 50 tools are `readOnlyHint=true`; the other 71
+approve reads without asking and ask before writes: 52 tools are `readOnlyHint=true`; the other 72
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -59,6 +59,8 @@ Read, analyze, select and UDA tools for the open model.
 | `tekla_count_assemblies` | Count distinct assembly marks (unique assembly types). |
 | `tekla_get_assembly_parts` | List all parts sharing a given assembly mark. |
 | `tekla_find_modeling_issues` | QA battery: missing material/profile/class, zero weight, not-numbered; grouped with sample GUIDs. |
+| `tekla_check_member_ends` | Setting-out check on part solids: for each end of the members (e.g. `NERVURE`), the nearest support (e.g. `NOUE CENTRALE`) and its gap or overlap, the part of the end face bearing on nothing (mm and %), out-of-plumb (mm, °), ends with no support, members passing through a support or a neighbour. Defects sorted by severity, values in mm. Read-only. |
+| `tekla_check_clashes` | Clashes between two part filters (or within one): penetration depth (mm) and overlap volume (cm³) per pair, on the part solids, deepest first; touching faces are not clashes. Read-only. |
 | `tekla_export_objects` | Export filtered objects as a CSV/Markdown table (bill-of-materials), capped by `limit`. For more rows or geometry use `tekla_export_parts_file`. |
 | `tekla_analyze_profile_connections` | Estimate unique connection/node types for members of a profile. |
 | `tekla_list_connections` | List actual Connection/component objects attached to a part: exact API name/number (the UI shows a different form), primary/secondary GUIDs, UpVector, status. |
@@ -98,6 +100,7 @@ instead; the response carries counters only.
 | `tekla_export_parts_file` | Stream matching objects to a jsonl/csv file: identity, bill-of-materials fields, and on request `solidAabb`, `startPoint`/`endPoint`, `contourPoints`, `coordSystem`, `cog`, `finish` and any `uda:NAME`. The usual filters plus `udaIsEmpty`; physical parts by default. Pages via `maxObjects` + `cursor` + `append`; `maxSeconds` stops a slow page between objects. |
 | `tekla_set_udas_from_file` | Apply UDA values to many objects from a GUID-keyed jsonl/csv file. `apply=false` by default; `overwriteNonEmpty=false` by default, so values a human already set are left alone (`skippedNonEmpty`). Pages via `maxObjects` + `cursor`. |
 | `tekla_create_parts_from_file` | Create many parts from a flat jsonl/csv file, one row per part: beams/columns (`sx..ez`), plates and curved polybeams (`points`, with `arc` midpoints), position (`plane`/`rotation`/`depth` + offsets), fitting planes (`fittings`) and `uda:NAME`; links between rows: `id`, `weldTo` (shop assembly) and `kind: cut` with `target` (boolean cut); `replaceNames` regenerates a family (exact names deleted on the first page). `apply=false` by default; a page with an invalid row creates nothing. Pages via `maxObjects` + `cursor`. |
+| `tekla_create_connections_from_file` | Insert many connections from a jsonl/csv file, one row per connection: `component` (number such as 144, or a custom component name), `primary` and `secondaries` as GUIDs or `NAME@x,y,z` (the part of that name nearest to the point), `upVector`, `attributesFile`, typed attributes `attr:NAME` / `attrInt:NAME` / `attrString:NAME`. `replace=true` first deletes the same component on the same pair. Preview by default (references resolved, catalog checked); apply reports each row's connection id and status colour (green/yellow/red) and reads the attributes back. Pages via `maxObjects` + `cursor`. |
 | `tekla_export_reference_objects_file` | Same, for reference-model (IFC) objects: external GUID, entity, names, world AABB and placement, with `entityFilter` and per-row `aabbSource`/`placementSource` honesty. Same paging, including `maxSeconds`. |
 
 > ⚠️ **`includeFaceAabb` is off by default.** Exact AABBs for reference objects come from an

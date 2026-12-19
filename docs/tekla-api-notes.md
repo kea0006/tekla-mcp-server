@@ -887,6 +887,24 @@ above and [the backlog](backlog.md) for version-specific coverage.
   overlay on Tekla 2026 SP5; confirm multi-thousand-object performance and `Rotation3D` on a
   production rotated overlay.
 
+**New in v0.9.1-kea.3 (fork)** — Tekla 2026 SP5 is the target; none of these has run live yet.
+
+- `tekla_create_connections_from_file` sets component attributes with the typed
+  `BaseComponent.SetAttribute(name, int|double|string)` before `Insert()` and reads them back
+  after `CommitChanges()` with the matching `GetAttribute(name, ref …)`. Unverified: whether
+  `GetAttribute` on a committed connection returns the stored value, and what it does for an
+  attribute set with the wrong type (an `int` option written as a double). `// TODO(windows)` in
+  `VerifyComponentAttributes`.
+- The component-number check uses `Catalogs.ComponentItem.Select("", number)` (as
+  `IsCatalogDetail`); a miss is only a note.
+- The status colour is `Connection.Status` (`ConnectionStatusEnum`: STATUS_OK / WARNING / ERROR /
+  UNKNOWN) read after the commit. Unverified: whether the status is already final at that point or
+  is computed later by Tekla.
+- `tekla_check_member_ends` / `tekla_check_clashes` read only `FindObjects` + `GetPartSolids`
+  (NORMAL solid, global work plane). The geometry is Core-side and unit-tested; the live risk is
+  face/loop order from `GetSolid()` (the analysis uses the given outward normals and an even-odd
+  rule, so loop order and winding do not matter).
+
 **New in v0.8.0**
 
 - Reconnect after a Tekla restart **on Tekla 2021** (Tekla 2023 passed three real restarts) —

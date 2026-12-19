@@ -134,6 +134,32 @@ public sealed partial class TeklaModelService
         return PartFileImportRunner.Run(policy, request, BackendName, CreateParts, DeletePartsByName);
     }
 
+    public ConnectionFileCreateResult CreateConnectionsFromFile(ConnectionFileCreateRequest request)
+    {
+        request = request ?? new ConnectionFileCreateRequest();
+
+        TSM.Model model;
+        try
+        {
+            model = GetConnectedModel();
+        }
+        catch (Exception ex)
+        {
+            return new ConnectionFileCreateResult
+            {
+                Write = new WriteResult { Operation = "create_connections_from_file", Applied = false, Backend = BackendName },
+                Message = ErrorText.Flatten(ex),
+            };
+        }
+
+        var policy = FilePathPolicy.FromEnvironment(TryGetModelFolder(model));
+        // References read parts by name once per distinct name (FindObjects scans the model).
+        return ConnectionFileImportRunner.Run(
+            policy, request, BackendName,
+            name => FindObjects(new ObjectQuery { NameContains = name }, 5000),
+            CreateConnections);
+    }
+
     // ------------------------------------------------------------------- sources ----
 
     private static IEnumerable<DataRow> StreamPartRows(

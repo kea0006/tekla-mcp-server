@@ -11,7 +11,7 @@ assistants read, analyze and — after a preview — edit the open model and its
 [![Release](https://img.shields.io/github/v/release/tempalg1n/tekla-mcp-server?color=1F5FA8)](https://github.com/tempalg1n/tekla-mcp-server/releases)
 [![CI](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml)
 [![Tekla Structures 2021–2026](https://img.shields.io/badge/Tekla%20Structures-2021%E2%80%932026-1F5FA8)](#supported-tekla-versions)
-[![Tools](https://img.shields.io/badge/MCP%20tools-121-555)](docs/tools.md)
+[![Tools](https://img.shields.io/badge/MCP%20tools-124-555)](docs/tools.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 [Quick start](#quick-start-windows) · [What it can do](#what-it-can-do) · [Safety](#safety) ·
@@ -29,7 +29,7 @@ English · [Русский](README.ru.md)
 
 ```mermaid
 flowchart LR
-    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>121 tools"]
+    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>124 tools"]
     S -- "Tekla Open API" --> T["Tekla Structures<br/>open model and drawings"]
 ```
 
@@ -98,12 +98,12 @@ Requirements, troubleshooting and building from source: [docs/setup.md](docs/set
 | **Honest results** | Every write says what happened — `outcome` (`planned`, `committed`, `partial`, `unknown`, …) — and where — `target` (model path, Tekla process). With `expectedModelPath`, a write aimed at another open model is refused before anything is written. |
 | **Traceable** | Created and changed objects carry the `MCP_ORIGIN` UDA; Tekla's Ctrl+Z undoes committed changes. |
 | **Approved scripts only** | Scripts are read-only by default; a mutating one runs only with the SHA-256 of the exact source the user approved. Scripts get no file, network or process access. |
-| **Read-only mode** | `TEKLA_MCP_READ_ONLY=1` serves only the 50 read tools and blocks writes at runtime too. Every tool carries MCP annotations, so clients can approve reads and ask before writes. |
+| **Read-only mode** | `TEKLA_MCP_READ_ONLY=1` serves only the 52 read tools and blocks writes at runtime too. Every tool carries MCP annotations, so clients can approve reads and ask before writes. |
 | **Your folders** | The file-exchange tools use only folders under `TEKLA_MCP_FILE_ROOT` (default: `%LOCALAPPDATA%\TeklaMcp\exchange` and the model folder). PDF export prints to the path shown in its preview. |
 
 ## Tools
 
-121 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
+124 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
 every tool description into the context. Every tool, filter and convention:
 **[docs/tools.md](docs/tools.md)**.
 
@@ -111,8 +111,8 @@ every tool description into the context. Every tool, filter and convention:
 |---|---:|---|
 | `core` | 4 | connection info, model summary, numbering status, `tekla_report_gap` — always on |
 | `model` | 42 | queries, properties, geometry, grids, IFC references, assemblies, catalogs, UDAs, part/connection/component writes, generators, save/open |
-| `analytics` | 10 | count, sum and group weights, distinct values, attribute search, UDA discovery, QA checks, selection |
-| `files` | 4 | bulk export of parts and IFC objects, UDA import and part creation from a file |
+| `analytics` | 12 | count, sum and group weights, distinct values, attribute search, UDA discovery, QA checks, member-end and clash checks, selection |
+| `files` | 5 | bulk export of parts and IFC objects, UDA import, part and connection creation from a file |
 | `drawings` | 54 | drawing list and checks, a picture of the open drawing, lifecycle and PDF, views, dimensions, marks, annotations *(experimental)* |
 | `scripting` | 5 | API reference search, check and run C# scripts |
 | `visual` | 2 | `tekla_capture_view`, `tekla_render_schematic` *(beta)* |

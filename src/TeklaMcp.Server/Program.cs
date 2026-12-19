@@ -118,12 +118,17 @@ const string serverInstructions =
     "(objects with optional solidAabb/coordSystem/contourPoints/cog/uda:NAME), " +
     "tekla_export_reference_objects_file (IFC objects with world AABB + placement) and " +
     "tekla_set_udas_from_file (GUID-keyed UDA writes) and tekla_create_parts_from_file (one row per " +
-    "part: beams, plates, curved polybeams, fittings, UDAs). Reach for them as soon as the job involves " +
+    "part: beams, plates, curved polybeams, fittings, UDAs) and tekla_create_connections_from_file (one " +
+    "row per connection, parts as GUIDs or NAME@x,y,z). Reach for them as soon as the job involves " +
     "more than a few hundred objects or per-object geometry — do NOT page thousands of rows through " +
     "tekla_find_objects/tekla_get_reference_geometry, and do NOT put long GUID lists in a script. " +
     "They only accept absolute paths under the configured roots (TEKLA_MCP_FILE_ROOT, default " +
     "%LOCALAPPDATA%\\TeklaMcp\\exchange plus the model folder), page with maxObjects + cursor + " +
     "append, and return counters only — the data stays in the file.\n\n" +
+    "GEOMETRY CHECKS on part solids: tekla_check_member_ends (member ends against supports: gap, " +
+    "overlap, end bearing on nothing, out of plumb, crossings — in mm) and tekla_check_clashes " +
+    "(penetration between two filters). Run them after generating or moving members, before " +
+    "inserting connections.\n\n" +
     "Model and drawing write tools default to apply=false (preview); only the UI-only tools " +
     "tekla_select_objects, tekla_select_drawing_objects and tekla_capture_view act immediately. " +
     "Drawing points explicitly " +
@@ -192,7 +197,7 @@ var informationalVersion = System.Reflection.Assembly.GetExecutingAssembly()
     .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
     .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
     .FirstOrDefault()?.InformationalVersion;
-var serverVersion = (informationalVersion ?? "0.9.1-kea.2").Split('+')[0];
+var serverVersion = (informationalVersion ?? "0.9.1-kea.3").Split('+')[0];
 
 builder.Services
     .AddMcpServer(options =>

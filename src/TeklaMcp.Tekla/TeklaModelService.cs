@@ -1494,11 +1494,16 @@ public sealed partial class TeklaModelService : ITeklaModelService
             if (apply) model.CommitChanges();
 
             var plannedReplacements = 0;
+            var catalogNotes = new List<string>();
+            var attributeChecks = new List<(TSM.Connection Connection, ConnectionSpec Spec)>();
             foreach (var spec in specs)
             {
                 result.PlannedCount++;
                 try
                 {
+                    var catalogNote = CheckConnectionCatalog(spec);
+                    if (catalogNote != null && !catalogNotes.Contains(catalogNote)) catalogNotes.Add(catalogNote);
+
                     var primary = TrySelectObjectByGuid(model, spec.PrimaryGuid);
                     if (primary == null)
                     {
@@ -1522,6 +1527,7 @@ public sealed partial class TeklaModelService : ITeklaModelService
                     // delete + insert rather than an insert.
                     var doomed = spec.ReplaceExisting
                         ? FindComponentsOnPair(primary, secondaries)
+                            .Where(c => !spec.ReplaceSameComponentOnly || IsSameComponent(c, spec)).ToList()
                         : new List<TSM.BaseComponent>();
                     plannedReplacements += doomed.Count;
 
@@ -1575,6 +1581,8 @@ public sealed partial class TeklaModelService : ITeklaModelService
                         !connection.LoadAttributesFromFile(spec.AttributesFile))
                         throw new InvalidOperationException(
                             "Connection attributes file could not be loaded: " + spec.AttributesFile);
+                    // After the file: SetAttribute overrides what the file loaded (Open API doc).
+                    SetComponentAttributes(connection, spec.Attributes);
 
                     if (!connection.Insert())
                         throw new InvalidOperationException(
@@ -1583,6 +1591,8 @@ public sealed partial class TeklaModelService : ITeklaModelService
                     connection.SetUserProperty("MCP_ORIGIN", "mcp:create_connection");
                     connection.Modify();
                     result.CreatedCount++;
+                    if (spec.Attributes != null && spec.Attributes.Count > 0)
+                        attributeChecks.Add((connection, spec));
                     result.CreatedIds.Add(connection.Identifier.ID);
                     var createdGuid = ModelGuid(connection);
                     if (!string.IsNullOrWhiteSpace(createdGuid))
@@ -1607,14 +1617,18 @@ public sealed partial class TeklaModelService : ITeklaModelService
                 model.CommitChanges();
                 progress.Complete();
                 RefreshComponentPreview(model, result);
+                foreach (var (connection, spec) in attributeChecks)
+                    VerifyComponentAttributes(connection, spec.Attributes, result.Errors);
             }
 
+            if (specs.Any(sp => sp.ReplaceExisting)) result.PlannedReplaceCount = plannedReplacements;
+            foreach (var note in catalogNotes) result.Message = Aggregation.Append(result.Message, note);
             if (plannedReplacements > 0)
-                result.Message = apply
+                result.Message = Aggregation.Append(result.Message, apply
                     ? "Replace mode: deleted " + result.DeletedCount +
                       " existing component(s) on the targeted pair(s) before inserting."
                     : "Replace mode: " + plannedReplacements +
-                      " existing component(s) on the targeted pair(s) would be deleted first.";
+                      " existing component(s) on the targeted pair(s) would be deleted first.");
         }
         catch (Exception ex)
         {
@@ -1824,6 +1838,114 @@ public sealed partial class TeklaModelService : ITeklaModelService
             // A part that cannot enumerate its components simply has nothing to replace.
         }
         return hits;
+    }
+
+    /// <summary>Same component: same number, or same name for a custom one.</summary>
+    private static bool IsSameComponent(TSM.BaseComponent existing, ConnectionSpec spec)
+    {
+        if (spec.Number > 0) return existing.Number == spec.Number;
+        return string.Equals((existing.Name ?? "").Trim(), (spec.Name ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A numbered system component missing from the component catalog: a note, not a refusal
+    /// (an environment can run a component its catalog does not describe). Same lookup as
+    /// <c>IsCatalogDetail</c>. TODO(windows): verify ComponentItem.Select("", n) on 2026 live.
+    /// </summary>
+    private static string? CheckConnectionCatalog(ConnectionSpec spec)
+    {
+        if (spec.Number <= 0) return null;
+        try
+        {
+            var item = new TSC.ComponentItem();
+            if (item.Select("", spec.Number)) return null;
+            return "Component " + spec.Number.ToString(CultureInfo.InvariantCulture) +
+                   " was not found in the component catalog — check the number.";
+        }
+        catch (Exception ex) when (!ConnectionErrors.IsTeklaConnectionFailure(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Typed SetAttribute for each attribute (the Open API keeps one overload per type).</summary>
+    private static void SetComponentAttributes(TSM.BaseComponent component, IReadOnlyList<ComponentAttribute>? attributes)
+    {
+        if (attributes == null) return;
+        foreach (var a in attributes)
+        {
+            if (string.IsNullOrWhiteSpace(a.Name)) continue;
+            switch ((a.Type ?? "").Trim().ToLowerInvariant())
+            {
+                case "int":
+                    component.SetAttribute(a.Name, int.Parse(a.Value, NumberStyles.Integer, CultureInfo.InvariantCulture));
+                    break;
+                case "double":
+                    component.SetAttribute(a.Name, double.Parse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    component.SetAttribute(a.Name, a.Value ?? "");
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Read each attribute back after the commit: SetAttribute returns nothing, and a name or type
+    /// the component does not know is dropped silently. A mismatch is an error line (the
+    /// connection exists); an attribute that cannot be read back is said so, not assumed.
+    /// TODO(windows): confirm GetAttribute on a committed connection returns the stored value.
+    /// </summary>
+    private static void VerifyComponentAttributes(
+        TSM.BaseComponent component, IReadOnlyList<ComponentAttribute>? attributes, List<string> errors)
+    {
+        if (attributes == null) return;
+        var id = component.Identifier.ID.ToString(CultureInfo.InvariantCulture);
+        foreach (var a in attributes)
+        {
+            try
+            {
+                switch ((a.Type ?? "").Trim().ToLowerInvariant())
+                {
+                    case "int":
+                    {
+                        var want = int.Parse(a.Value, NumberStyles.Integer, CultureInfo.InvariantCulture);
+                        var got = 0;
+                        if (!component.GetAttribute(a.Name, ref got))
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' could not be read back (unknown name or not an integer?).");
+                        else if (got != want)
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' asked " + want + ", Tekla holds " + got + ".");
+                        break;
+                    }
+                    case "double":
+                    {
+                        var want = double.Parse(a.Value, NumberStyles.Float, CultureInfo.InvariantCulture);
+                        var got = 0.0;
+                        if (!component.GetAttribute(a.Name, ref got))
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' could not be read back as a number " +
+                                       "(unknown name, or an integer option: use attrInt:" + a.Name + ").");
+                        else if (Math.Abs(got - want) > 1e-6 * Math.Max(1, Math.Abs(want)))
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' asked " +
+                                       want.ToString(CultureInfo.InvariantCulture) + ", Tekla holds " +
+                                       got.ToString(CultureInfo.InvariantCulture) + ".");
+                        break;
+                    }
+                    default:
+                    {
+                        var got = "";
+                        if (!component.GetAttribute(a.Name, ref got))
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' could not be read back as text.");
+                        else if (!string.Equals(got ?? "", a.Value ?? "", StringComparison.Ordinal))
+                            errors.Add("Connection " + id + ": attribute '" + a.Name + "' asked '" + a.Value + "', Tekla holds '" + got + "'.");
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex) when (!ConnectionErrors.IsTeklaConnectionFailure(ex))
+            {
+                errors.Add("Connection " + id + ": attribute '" + a.Name + "' check failed: " + ErrorText.Flatten(ex));
+            }
+        }
     }
 
     /// <summary>Replace committed component previews with a fresh read from the database.</summary>

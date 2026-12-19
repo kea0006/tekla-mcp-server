@@ -259,6 +259,15 @@ public interface ITeklaModelService
     PartFileCreateResult CreatePartsFromFile(PartFileCreateRequest request);
 
     /// <summary>
+    /// Insert connections (system component by number, or custom by name) from a flat jsonl/csv
+    /// file, one row per connection. Parts are GUIDs or "NAME@x,y,z" references (the part of that
+    /// name nearest the point). Preview by default; apply inserts row by row through
+    /// <see cref="CreateConnections"/> and reports each row's status colour. A page with an
+    /// invalid row inserts nothing. Never throws.
+    /// </summary>
+    ConnectionFileCreateResult CreateConnectionsFromFile(ConnectionFileCreateRequest request);
+
+    /// <summary>
     /// Stream reference-model (IFC) objects into a file: external GUID, entity, names, world
     /// AABB and placement, with the same paging contract as
     /// <see cref="ExportObjectsToFile"/>. Uses the same best-effort geometry resolution as

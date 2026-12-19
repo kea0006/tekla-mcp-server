@@ -89,6 +89,14 @@ public sealed partial class MockTeklaModelService
             (specs, apply) => CreateParts(specs, apply),
             DeletePartsByName);
 
+    public ConnectionFileCreateResult CreateConnectionsFromFile(ConnectionFileCreateRequest request) =>
+        ConnectionFileImportRunner.Run(
+            ResolveFilePolicy(),
+            request ?? new ConnectionFileCreateRequest(),
+            BackendName,
+            name => FindObjects(new ObjectQuery { NameContains = name }, 5000),
+            (specs, apply) => CreateConnections(specs, apply));
+
     /// <summary>Mock counterpart of the Tekla replace step: parts whose name matches exactly.</summary>
     public WriteResult DeletePartsByName(IReadOnlyList<string> names, bool apply)
     {
