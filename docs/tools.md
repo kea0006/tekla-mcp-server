@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **131 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **136 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 53 tools are `readOnlyHint=true`; the other 78
+approve reads without asking and ask before writes: 55 tools are `readOnlyHint=true`; the other 81
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -198,6 +198,20 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_create_bolt_group` | One bolt group from global bolt positions + bolt axis: the server picks the plane and spacings, reads the real positions back, corrects a uniform offset once (`correctedOffset`) and reports each bolt's deviation. Washers/nuts explicit (default: one washer and one nut, nut side). |
 | `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
 
+### Checkpoints, model balance and welds by pair
+
+The Open API has no transactions and no usable undo, so the way back is a copy of the model folder.
+
+| Tool | Description |
+|---|---|
+| `tekla_get_model_balance` | Count parts, bolt groups and welds and sum the part weights (`maxSeconds` budget, default 20; `weightComplete=false` when it ran out). Read-only. |
+| `tekla_create_checkpoint` | Save the model, then copy its folder (database, attributes, drawings) to `%LOCALAPPDATA%\TeklaMcp\checkpoints` (`TEKLA_MCP_CHECKPOINT_ROOT` overrides), with its balance. Plot files, logs, reports, NC/IFC/DWG outputs and `.ifc`/`.dwg`/`.pdf` files are left out; refused above 4 GB. Preview by default. |
+| `tekla_list_checkpoints` | The checkpoints of the open model, newest first, with comment, size and balance. Read-only. |
+| `tekla_restore_checkpoint` | Put the model back as it was at a checkpoint: a `pre-restore` checkpoint of the current state first, then Tekla closes the model, the files are copied back, the model is reopened and the balance before/after is returned. Refused with unsaved changes unless `discardUnsavedChanges=true`. Preview by default. |
+| `tekla_delete_welds` | Delete only the welds that join `partA` and `partB`. The preview lists them and the other welds of the two parts; after apply those other welds are read again and any that disappeared are reported in `otherWeldsLost` (a field script that deleted one weld through `Part.GetWelds()` lost the other welds of the part). |
+
+`tekla_run_csharp` takes the balance before and after every mutating run (`balance=true`, default) and returns `balanceBefore`, `balanceAfter` and `balanceDelta` (e.g. `parts +2, bolt groups 0, welds -1, weight +35.2 kg`).
+
 ## Drawing tools
 
 > **Experimental.** The drawing layer is new in v0.7.0 and has had far less field testing than
@@ -358,6 +372,7 @@ Safety model:
   longer deadline.
 - **Compile before consent, run only what was approved.** `tekla_check_csharp` never connects to or executes against the model, so a proposed mutation can be verified before approval; its `codeSha256` identifies the exact reviewed source. `tekla_run_csharp` with `allowMutations=true` **requires** that hash as `expectedSha256` and refuses, before compiling, a script whose source no longer matches it (new in 0.8.0 — clients that ran mutating scripts without the check step must add it). The live backend compiles against every installed managed `Tekla.Structures*.dll` (including Drawing/Dialog when present). Drawing is not a global import because its `Part`/`View` types are ambiguous — use `using TSD = Tekla.Structures.Drawing;`.
 - **Trust session (one call per mutation).** When the user explicitly gives a general go-ahead for one model, `tekla_open_trust_session` binds that go-ahead to the model path, the Tekla process (PID + start time) and a lifetime (default 2 h, max 8 h). A run with its token still goes policy → compile → execute, still needs `allowMutations=true`, still honours read-only mode and `expectedModelPath`; it only skips the separate check and `expectedSha256` (a hash, if sent, is still checked). The result carries `codeSha256` and `trustSession`; every open/run/refusal/close is appended to `%LOCALAPPDATA%\TeklaMcp\trust-sessions.log` (session id, never the token). The session ends by itself on expiry, on another model, or after a Tekla restart, and the run is refused with a message saying which. It cannot be opened when the Tekla process is not identified (several instances), and a server restart forgets it. Without a token nothing changes.
+- **Balance before/after.** A mutating run counts parts, bolt groups and welds and sums the weight before and after (10 s budget each, `balance=false` skips it) and returns `balanceDelta`; for a way back, `tekla_create_checkpoint` before the run.
 - **Right model.** `expectedModelPath` refuses the run before anything is compiled when the connected Tekla has another model open; the result reports the `target` model and Tekla process. A script's own writes cannot be observed, so there is no `outcome` — `executed`/`executionAttempted` are the signal.
 - **Bounded output.** `Print` uses private host-owned storage capped at 500 lines / 64,000 characters; the return value is rendered inside the timeout worker as capped, always-valid JSON (6 nesting levels, 100 items per list, 4,000 characters per string). Any cap that fires sets `returnValueTruncated` (+ `returnValueTruncation`), so a cut result is never mistaken for the whole.
 - On the **mock backend** scripts are validated and compiled but never executed (compilation needs Tekla DLLs — point `TEKLA_MCP_SCRIPT_REF_DIR` at a folder with `Tekla.Structures*.dll`, e.g. extracted from the NuGet packages).

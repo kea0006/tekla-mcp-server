@@ -743,6 +743,32 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   thread (`ReferenceJobStore`); `Rotation` is obsolete and written under `#pragma warning disable
   CS0618`, `Title` through reflection (absent in 2021). Whether Insert on a worker thread behaves
   like on the call thread is unverified.
+- **Reference mapping in chunks (kea.9)** — `GetReferenceModelObjectGuidsByExternalGuids` throws
+  `ArgumentException: Invalid identifier` for the WHOLE list when one GUID is malformed (719 MB
+  Archicad IFC2X3, kea.8 field report). The index skips statements whose second argument is not an
+  owner-history ref and counts GlobalIds that are not 22 base64 characters; the mapping goes in
+  chunks of 1000 and a refused chunk is bisected down to single GUIDs, which are reported. The NAME
+  report property can hold the IFC file path: it is ignored when it looks like a path.
+
+## Checkpoints and welds by pair (fork lot 5) — not yet verified live
+
+All of these carry `// TODO(windows):` in `TeklaCheckpointService.cs`.
+
+- **No undo to rely on.** The only undo in the Open API is the internal `Operation.dotUndo`: one
+  blind step, no marker. A checkpoint is therefore `ModelHandler.Save()` followed by a copy of the
+  model folder (outputs excluded, `CheckpointFiles`).
+- **Restore** — `ModelHandler.Close()`, copy the checkpoint files back (files created since are
+  deleted, outputs left alone), `ModelHandler.Open(folder, false)`, reconnect and compare the
+  balance. Unverified: whether `Close()` releases every file lock at once (copy retries 10 × 300 ms),
+  and whether `Open` without the UI dialog works on every version. A `pre-restore` checkpoint is
+  taken first so a failed restore can be undone.
+- **Welds by pair** — `Part.GetWelds()` deduplicated by ID, kept when `MainObject`/`SecondaryObject`
+  are the two parts, each deleted with `BaseWeld.Delete()`, then `CommitChanges()`. The other welds
+  of both parts are read again afterwards: a field script deleting one weld obtained through
+  `Part.GetWelds()` lost other welds of the same part, cause unknown. Any loss is reported in
+  `otherWeldsLost`, never hidden.
+- **Balance** — parts from the parts chain with WEIGHT under a time budget; bolt groups
+  (`BoltArray`, `BoltXYList`, `BoltCircle`) and welds (`Weld`, `PolygonWeld`) counted by distinct ID.
 
 ## Windows build environment
 

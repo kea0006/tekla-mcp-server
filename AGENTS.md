@@ -102,6 +102,7 @@ Where to find things (verify with `ls` — this list is a map, not a contract):
 |---|---|---|---|
 | queries, analytics, UDAs, writes, connections, grids | `Aggregation`, `WriteOutcome.cs` (`WriteOutcome` + `WriteProgress`), `ModelPaths` (write-target check), `Geometry/GridMath` | `MockTeklaModelService.cs` | `TeklaModelService.cs` |
 | structure work (section, shift, clearance, bolts, arc offset) | `Structure/*` (`SectionMath`, `ShiftPlanner`, `ClearanceRunner`, `BoltLayout`, `Vec`) | `.Structure.cs` | `TeklaStructureService.cs` |
+| checkpoints, balance, welds by pair | `Checkpoints/*` (`Balance`, `CheckpointFiles`), `Models/CheckpointModels.cs` | `.Checkpoint.cs` | `TeklaCheckpointService.cs` |
 | components | `ComponentSpecs` | `.Components.cs` | `TeklaComponentService.cs` |
 | model save/open | `ModelPaths` | `.ModelFile.cs` | `TeklaModelFileService.cs` |
 | environment (advanced options, catalogs, API-reference source) | `CatalogListing` | `.Environment.cs` | `TeklaEnvironmentService.cs` |
@@ -137,6 +138,7 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
 | `ModelGeometryTools.cs` | grids, `resolve_point`, `get_part_curve_geometry`, `get_part_solid` |
 | `ModelReferenceTools.cs` | `tekla_get_reference_geometry`, `list_reference_models`, `place_reference_model` + `get_reference_model_job` (background jobs, `Core/Ifc/ReferenceJobStore`) |
 | `ModelStructureTools.cs` | `section_by_plane`, `shift_structure`, `clearance`, `create_bolt_group`, `offset_curved_beam` (math in `Core/Structure/*`, backends `.Structure.cs` / `TeklaStructureService.cs`) |
+| `ModelCheckpointTools.cs` | `get_model_balance`, `create_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `delete_welds` (a checkpoint is a copy of the saved model folder; restore = close, copy back, reopen) |
 | `ModelFileExchangeTools.cs` | `export_parts_file`, `set_udas_from_file`, `export_reference_objects_file` |
 | `ModelEnvironmentTools.cs` | `tekla_get_advanced_options`, `tekla_list_catalog` |
 | `ModelLifecycleTools.cs` | `tekla_save_model`, `tekla_open_model` |
@@ -172,7 +174,7 @@ Tool files (`src/TeklaMcp.Server/Tools/`):
    short overview: it lists toolsets, not tools — keep per-tool detail in `docs/tools.md`.
 6. **Bump the smoke's tool count.** `tests/TeklaMcp.Smoke` asserts the EXACT number of registered
    tools, passed as its second argument in BOTH `.github/workflows/ci.yml` and
-   `.github/workflows/release.yml` (currently `131`). Adding or removing a tool without changing
+   `.github/workflows/release.yml` (currently `136`). Adding or removing a tool without changing
    both fails CI. Keep workflows, the documented counts and `tools/list` equal.
 7. Add the user-facing change to `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md), and tests in
    `tests/TeklaMcp.Tests` for any Core/Mock/Scripting logic.

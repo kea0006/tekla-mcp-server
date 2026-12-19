@@ -119,7 +119,11 @@ public static class ModelScriptTools
         [Description("Token from tekla_open_trust_session. With allowMutations=true it replaces expectedSha256: " +
                      "the run is accepted in one call while the session is valid for the open model. " +
                      "If expectedSha256 is passed too, it is still checked.")]
-        string? trustSessionToken = null)
+        string? trustSessionToken = null,
+        [Description("With allowMutations=true: count parts, bolt groups and welds and sum the weight before and " +
+                     "after the run, and return the difference (balanceDelta). Default true; weighing is capped " +
+                     "at 10 s each side on big models (counts stay exact).")]
+        bool balance = true)
     {
         if (!string.IsNullOrWhiteSpace(checkId))
         {
@@ -149,7 +153,7 @@ public static class ModelScriptTools
 
         if (!string.IsNullOrWhiteSpace(trustSessionToken))
             return RunUnderTrustSession(model, code, allowMutations, timeoutSeconds, expectedSha256,
-                expectedModelPath, trustSessionToken!);
+                expectedModelPath, trustSessionToken!, balance);
 
         var rejected = ScriptApprovalGate.Check(code, allowMutations, expectedSha256);
         if (rejected != null) return rejected;
@@ -177,8 +181,37 @@ public static class ModelScriptTools
             // No expectedModelPath: run as before and let the backend report the connection.
         }
 
-        var result = model.ExecuteScript(code, allowMutations, timeoutSeconds);
+        var result = ExecuteWithBalance(model, code, allowMutations, timeoutSeconds, balance);
         result.Target = target;
+        return result;
+    }
+
+    /// <summary>
+    /// Fork lot 5: a mutating run is bracketed by a model balance, because the Open API has no
+    /// transaction and checking a script's effect used to mean adding weights by hand.
+    /// </summary>
+    private static ScriptResult ExecuteWithBalance(
+        ITeklaModelService model, string code, bool allowMutations, int timeoutSeconds, bool balance)
+    {
+        if (!allowMutations || !balance) return model.ExecuteScript(code, allowMutations, timeoutSeconds);
+        ModelBalance? before = null;
+        string? beforeError = null;
+        try { before = model.GetModelBalance(10); }
+        catch (Exception ex) { beforeError = ErrorText.Flatten(ex); }
+        var result = model.ExecuteScript(code, allowMutations, timeoutSeconds);
+        result.BalanceBefore = before;
+        if (beforeError != null)
+            result.Warnings.Add("Balance before the run not taken: " + beforeError);
+        if (before == null || !result.ExecutionAttempted) return result;
+        try
+        {
+            result.BalanceAfter = model.GetModelBalance(10);
+            result.BalanceDelta = TeklaMcp.Core.Checkpoints.Balance.Compare(before, result.BalanceAfter);
+        }
+        catch (Exception ex)
+        {
+            result.Warnings.Add("Balance after the run not taken: " + ErrorText.Flatten(ex));
+        }
         return result;
     }
 
@@ -217,7 +250,7 @@ public static class ModelScriptTools
     /// </summary>
     private static ScriptResult RunUnderTrustSession(
         ITeklaModelService model, string code, bool allowMutations, int timeoutSeconds,
-        string? expectedSha256, string? expectedModelPath, string token)
+        string? expectedSha256, string? expectedModelPath, string token, bool balance)
     {
         var sha = ScriptEngine.ComputeCodeSha256(code);
         WriteTarget target;
@@ -250,14 +283,15 @@ public static class ModelScriptTools
             }
         }
 
-        var result = model.ExecuteScript(code, allowMutations, timeoutSeconds);
+        var result = ExecuteWithBalance(model, code, allowMutations, timeoutSeconds, balance);
         result.Target = target;
         result.TrustSession = session;
         result.TrustJournalPath = TrustJournal.Append(session.SessionId, "run",
             "sha256=" + result.CodeSha256 + " model=" + target.ModelPath + " pid=" + target.TeklaPid +
             " allowMutations=" + allowMutations + " stage=" + result.Stage + " success=" + result.Success +
             " executed=" + result.Executed + " mutating=[" + string.Join(",", result.DetectedMutatingMembers) + "]" +
-            " ms=" + result.DurationMs);
+            " ms=" + result.DurationMs +
+            (result.BalanceDelta != null ? " balance=[" + result.BalanceDelta.Summary + "]" : ""));
         return result;
     }
 

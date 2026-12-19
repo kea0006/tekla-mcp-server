@@ -401,6 +401,37 @@ public interface ITeklaModelService
     /// <summary>A job started by <see cref="PlaceReferenceModel"/>; null when unknown (jobs live as long as the server).</summary>
     ReferenceModelJob? GetReferenceModelJob(string jobId);
 
+    // ---------------------------------------------------------------- fork lot 5 ----
+
+    /// <summary>
+    /// Counts parts, bolt groups and welds and sums the parts' weight. Weighing stops after
+    /// <paramref name="maxSeconds"/> (counts stay exact; <see cref="ModelBalance.WeightComplete"/> false).
+    /// </summary>
+    ModelBalance GetModelBalance(double maxSeconds);
+
+    /// <summary>
+    /// Saves the model (apply=true) and copies its folder — database, attributes, drawings; no
+    /// outputs or reference files — to a checkpoint folder. Preview: size, files, unsaved changes.
+    /// </summary>
+    CheckpointResult CreateCheckpoint(string? comment, bool apply);
+
+    /// <summary>Checkpoints of the open model, newest first (empty when none).</summary>
+    IReadOnlyList<CheckpointInfo> ListCheckpoints();
+
+    /// <summary>
+    /// Brings the open model back to a checkpoint: a pre-restore copy of the saved model first, then
+    /// the model is closed, the checkpoint's files replace the copied set, and the model is opened
+    /// again. Refused while there are unsaved changes unless <paramref name="discardUnsavedChanges"/>.
+    /// An unknown id is an ArgumentException.
+    /// </summary>
+    CheckpointResult RestoreCheckpoint(string checkpointId, bool discardUnsavedChanges, bool apply);
+
+    /// <summary>
+    /// The welds joining exactly parts A and B (either way round); with apply=true deletes them one
+    /// by one and checks that the parts' other welds are still there. A missing part is an ArgumentException.
+    /// </summary>
+    WeldDeleteResult DeleteWeldsBetween(string partAGuid, string partBGuid, bool apply);
+
     /// <summary>Delete objects matching a query. Preview unless apply. Capped by <paramref name="limit"/>.</summary>
     WriteResult DeleteObjects(ObjectQuery query, bool apply, int? limit = null);
 

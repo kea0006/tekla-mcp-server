@@ -28,7 +28,7 @@ public class StructureToolsTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
     }
 
-    private static PartFilter Filter(string text)
+    internal static PartFilter Filter(string text)
     {
         Assert.True(CaptureSetup.TryParseFamilies(text, false, out var families, out var error), error);
         return new PartFilter { Families = families };

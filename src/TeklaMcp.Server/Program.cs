@@ -131,6 +131,10 @@ const string serverInstructions =
     "read back), tekla_offset_curved_beam (concentric arc offset). tekla_place_reference_model runs " +
     "in the background: while state='running', poll tekla_get_reference_model_job — never call it " +
     "again, that would insert the file twice.\n\n" +
+    "WAY BACK: before a risky change, tekla_create_checkpoint (saved copy of the model folder); " +
+    "tekla_restore_checkpoint puts the model back (close, copy, reopen). tekla_run_csharp returns " +
+    "balanceDelta (parts, bolt groups, welds, weight) for mutating runs — read it. To remove welds " +
+    "between two parts use tekla_delete_welds, not Part.GetWelds() + Delete in a script.\n\n" +
     "Model and drawing write tools default to apply=false (preview); only the UI-only tools " +
     "tekla_select_objects, tekla_select_drawing_objects and tekla_capture_view act immediately. " +
     "Drawing points explicitly " +

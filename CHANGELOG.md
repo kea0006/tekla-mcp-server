@@ -29,9 +29,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tekla_get_reference_model_job`).
 - `tekla_capture_view` warns when the zoom obtained differs from the zoom that frames `box`
   (`expectedZoomFactor`, `obtainedZoomFactor`); known on temporary views.
+- Checkpoints and balance (fork lot 5): `tekla_get_model_balance` (parts, bolt groups, welds,
+  total weight), `tekla_create_checkpoint` / `tekla_list_checkpoints` / `tekla_restore_checkpoint`
+  (copy of the saved model folder; restore takes a `pre-restore` checkpoint first, closes, copies
+  back and reopens the model), `tekla_delete_welds` (only the welds between two parts; the other
+  welds of the parts are checked after the delete). `tekla_run_csharp` returns `balanceBefore`,
+  `balanceAfter` and `balanceDelta` for mutating runs (`balance=false` skips it).
+- `tekla_clearance` takes `raysAcross` (rays across the width of A); `tekla_section_by_plane`
+  returns `elapsedSeconds`.
 
 ### Fixed
 
+- `tekla_export_reference_objects_file` (kea.8 field report, 719 MB Archicad IFC2X3): one
+  malformed GUID made Tekla refuse the whole mapping ("Invalid identifier"), so entity, external
+  GUID and object type were empty and `name` held the file path. The IFC file is read as a stream,
+  statements that only look like objects are skipped, malformed GlobalIds are counted, the mapping
+  goes in chunks and a refused chunk is split until the bad GUIDs are isolated; a file path is no
+  longer used as a name.
+- `tekla_shift_structure`: a bolt group joining two parts (splice plates) was reported as "2 of 4
+  bolts outside part"; a bolt now fails only when it is outside every part of its group.
+- `tekla_clearance`: a ray that started outside A (a flat channel, axis between the flanges)
+  measured the gap from the axis (63 mm instead of about 30 mm). Rays now start behind A and the
+  gap is measured from A's last exit along the ray.
 - `tekla_capture_view` (kea.7): with `restore=true` after `box` or `direction`, the camera
   location was not put back (`viewDifferences=["camera location"]`). The camera is now restored
   last, read back and retried up to 3 times (`cameraRestoreAttempts`); a move only along the line

@@ -42,6 +42,15 @@ public sealed class ScriptResult
     /// </summary>
     public WriteTarget? Target { get; set; }
 
+    /// <summary>Mutating runs: parts, bolt groups, welds and weight before the run (fork lot 5).</summary>
+    public ModelBalance? BalanceBefore { get; set; }
+
+    /// <summary>The same after the run, when it executed.</summary>
+    public ModelBalance? BalanceAfter { get; set; }
+
+    /// <summary>After minus before, with a one-line summary.</summary>
+    public BalanceDelta? BalanceDelta { get; set; }
+
     /// <summary>
     /// SHA-256 of the exact UTF-8 script text, for approval/audit without echoing the code.
     /// </summary>
