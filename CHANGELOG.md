@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer "void 50 %". It is reported separately as `open_flank`, severity `info` (plan a connection to
   the web), and does not make the end fail. Gap is measured to the outline, overlap into the steel.
 - New defect `level`: top of the member end against the top of the support, when the end meets a
-  support side (`levelMm` signed; `levelCheck` = above (default) / both / off).
+  support side (`levelMm` signed; `levelCheck` = above (default) / both / off). An end rising above the
+  support is reported as `level` only; `void` keeps the other overhangs (past the support's end, below).
 - Several names separated by commas in the name filters (`NOUE CENTRALE,RIVE`), also in
   `tekla_check_clashes`.
 - Core: `SolidShape.Extruded` (any cross-section swept, e.g. an H), `SolidShape.Extents`.

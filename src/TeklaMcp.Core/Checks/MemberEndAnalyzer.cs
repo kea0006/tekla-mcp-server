@@ -255,11 +255,35 @@ public static class MemberEndAnalyzer
             defects.Add(d);
         }
 
+        // Level: member top against support top, when the end meets a support SIDE.
+        var mode = (options.LevelCheck ?? "above").Trim().ToLowerInvariant();
+        SolidVec? risesAbove = null;
+        if (envelope != null && mode != "off" && envelope.TryTop(out var up, out var supportTop))
+        {
+            var level = endVertices.Max(v => v.Dot(up)) - supportTop;
+            report.LevelMm = Math.Round(level, 1);
+            if (level > tol || (mode == "both" && level < -tol))
+            {
+                var d = Defect(member, label, "level", Math.Abs(level), where);
+                d.LevelMm = Math.Round(level, 1);
+                d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
+                d.Text = $"{member.Name} {label}: top is {F(Math.Abs(level))} mm {(level > 0 ? "above" : "below")} the top of " +
+                         $"{chosen.Name} (square to the support top).";
+                defects.Add(d);
+                if (level > tol) risesAbove = up;
+            }
+        }
+
         // Void: project the about face on the bearing plane; what lands outside the envelope
         // (or, for a support without a reference line, outside the bearing face and the faces
-        // coplanar with it) bears on nothing.
+        // coplanar with it) bears on nothing. What rises above the support top is already the
+        // level defect: it is not counted again here (user decision, kea.4).
         Func<SolidVec, double> off;
-        if (envelope != null) off = envelope.OutsideAcross;
+        if (envelope != null)
+        {
+            var above = risesAbove;
+            off = above is SolidVec u ? p => envelope.OutsideAcross(p, u) : p => envelope.OutsideAcross(p, null);
+        }
         else
         {
             var coplanar = sup.Faces
@@ -287,22 +311,6 @@ public static class MemberEndAnalyzer
             defects.Add(d);
         }
 
-        // Level: member top against support top, when the end meets a support SIDE.
-        var mode = (options.LevelCheck ?? "above").Trim().ToLowerInvariant();
-        if (envelope != null && mode != "off" && envelope.TryTop(out var up, out var supportTop))
-        {
-            var level = endVertices.Max(v => v.Dot(up)) - supportTop;
-            report.LevelMm = Math.Round(level, 1);
-            if (level > tol || (mode == "both" && level < -tol))
-            {
-                var d = Defect(member, label, "level", Math.Abs(level), where);
-                d.LevelMm = Math.Round(level, 1);
-                d.OtherGuid = chosen.Guid; d.OtherName = chosen.Name;
-                d.Text = $"{member.Name} {label}: top is {F(Math.Abs(level))} mm {(level > 0 ? "above" : "below")} the top of " +
-                         $"{chosen.Name} (square to the support top).";
-                defects.Add(d);
-            }
-        }
         return defects;
     }
 
@@ -348,10 +356,22 @@ public static class MemberEndAnalyzer
             return sum > 0 ? Math.Sqrt(sum) : -depth;
         }
 
-        /// <summary>How far p lies outside the envelope ACROSS the bearing plane (along A and T), mm.</summary>
-        public double OutsideAcross(SolidVec p)
+        /// <summary>
+        /// How far p lies outside the envelope ACROSS the bearing plane (along A and T), mm. With
+        /// <paramref name="ignoreAbove"/> (the support's up direction), overshoot past the top side
+        /// does not count — it is reported as the level defect instead.
+        /// </summary>
+        public double OutsideAcross(SolidVec p, SolidVec? ignoreAbove)
         {
-            double oa = Out(p.Dot(_a), _ext[0]), ot = Out(p.Dot(_t), _ext[2]);
+            var oa = Out(p.Dot(_a), _ext[0]);
+            var v = p.Dot(_t);
+            var range = _ext[2];
+            if (ignoreAbove is SolidVec up)
+            {
+                if (up.Dot(_t) > 0) range = (range.Min, double.MaxValue);
+                else range = (double.MinValue, range.Max);
+            }
+            var ot = Out(v, range);
             return Math.Sqrt(oa * oa + ot * ot);
         }
 

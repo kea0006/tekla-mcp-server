@@ -135,17 +135,42 @@ public class MemberCheckTests
     }
 
     [Fact]
+    public void MemberEnd_AboveTheSupportTop_IsLevelOnly()
+    {
+        // 161 mm high end, the top 61 mm above the support (top at z = 0): one defect, level —
+        // the part above the support is not ALSO reported as void.
+        var r = Analyze(Rib("a4", 100, -100, 61));
+        var d = Assert.Single(AtEnd(r, "a4"));
+        Assert.Equal("level", d.Kind);
+        Assert.Equal(61, d.LevelMm!.Value, 0);
+    }
+
+    [Fact]
     public void MemberEnd_PartOfTheEndInTheVoid()
     {
-        // 161 mm high end, the top 61 mm above the support (top at z = 0).
-        var r = Analyze(Rib("a4", 100, -100, 61));
-        var defects = AtEnd(r, "a4");
-        var d = defects.Single(x => x.Kind == "void");
-        Assert.Equal(61, d.ValueMm!.Value, 0);
-        Assert.InRange(d.Percent!.Value, 34, 42); // 61 / 161 = 37.9 %
-        // The same end also rises 61 mm above the support top.
+        // End past the support's end (support runs x 0..4000; the 60 wide end spans x 3990..4050):
+        // 50 mm bears on nothing beyond the support end.
+        var r = Analyze(Rib("v", 100, -200, -100, 4020));
+        var d = Assert.Single(AtEnd(r, "v"));
+        Assert.Equal("void", d.Kind);
+        Assert.Equal(50, d.ValueMm!.Value, 0);
+        Assert.InRange(d.Percent!.Value, 79, 88); // 50 / 60 = 83 %
+    }
+
+    [Fact]
+    public void MemberEnd_AboveAndPastTheEnd_LevelAndVoidForTheSideOnly()
+    {
+        var r = Analyze(Rib("both", 100, -100, 61, 4020));
+        var defects = AtEnd(r, "both");
         Assert.Equal(61, defects.Single(x => x.Kind == "level").LevelMm!.Value, 0);
-        Assert.Equal(2, defects.Count);
+        Assert.Equal(50, defects.Single(x => x.Kind == "void").ValueMm!.Value, 0); // not √(50² + 61²)
+    }
+
+    [Fact]
+    public void MemberEnd_AboveButLevelOff_StaysVoid()
+    {
+        var off = MemberEndAnalyzer.Analyze(new[] { Rib("a4", 100, -100, 61) }, new[] { Noue() }, new MemberEndOptions { LevelCheck = "off" });
+        Assert.Equal(61, AtEnd(off, "a4").Single(x => x.Kind == "void").ValueMm!.Value, 0);
     }
 
     // --------------------------------------------------- open flank, level -------
@@ -253,7 +278,7 @@ public class MemberCheckTests
         var r = Analyze(Rib("a1", 130, -200, -100, 500), Rib("small", 103, -200, -100, 1500), Rib("a4", 100, -100, 61, 2500));
         var values = r.Defects.Select(d => (d.Severity, d.ValueMm ?? 0)).ToList();
         Assert.Equal("high", values[0].Severity);
-        Assert.Equal(new[] { 61.0, 61.0, 30.0 }, values.Take(3).Select(v => Math.Round(v.Item2)).ToArray()); // a4 void + level, a1 gap
+        Assert.Equal(new[] { 61.0, 30.0 }, values.Take(2).Select(v => Math.Round(v.Item2)).ToArray()); // a4 level, a1 gap
         Assert.Equal("low", values.Last().Severity);
     }
 
@@ -303,7 +328,8 @@ public class MemberCheckTests
         Assert.Equal(2, result.MembersChecked);
         Assert.Equal(1, result.SupportsFound);
         Assert.Contains(result.Defects, d => d.Kind == "gap" && Math.Abs(d.ValueMm!.Value - 30) < 1);
-        Assert.Contains(result.Defects, d => d.Kind == "void" && Math.Abs(d.ValueMm!.Value - 61) < 1);
+        Assert.Contains(result.Defects, d => d.Kind == "level" && Math.Abs(d.LevelMm!.Value - 61) < 1);
+        Assert.DoesNotContain(result.Defects, d => d.Kind == "void");
         // The far ends (y = 2000) rest on nothing.
         Assert.Equal(2, result.Defects.Count(d => d.Kind == "no_support"));
     }

@@ -134,7 +134,8 @@ public static class ModelQaTools
         "gap (end stops short of the support's profile outline), overlap (end runs into its steel), void " +
         "(part of the end face beyond the support's outline: overhang in mm and % of the face), level " +
         "(top of the member end above — or with levelCheck=both, below — the top of the support, when the " +
-        "end meets a support side; levelMm is signed), not_plumb (end face not parallel to the support " +
+        "end meets a support side; levelMm is signed — what rises above the support is reported as level only, " +
+        "not also as void), not_plumb (end face not parallel to the support " +
         "face: mm across the face and degrees), no_support (no support within searchDistance), crosses " +
         "(the member passes through a support or a neighbouring member: depth, volume), and open_flank " +
         "(severity info, not a fault: the end meets the open flank of an H/U section between its flanges " +
