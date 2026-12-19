@@ -57,6 +57,51 @@ public class ReferenceFastReadTests : IDisposable
     }
 
     [Fact]
+    public void Archicad_style_statements_that_only_look_like_objects_are_skipped()
+    {
+        const string ifc =
+            "DATA;\n" +
+            "#1=IFCMATERIAL('Acier galvanise S235JR');\n" +                       // 22 chars, no owner history
+            "#2=IFCPRESENTATIONLAYERASSIGNMENT('STRUCTURE-METAL-00001',$,(#5),$);\n" +
+            "#3=IFCBUILDINGELEMENTPROXY('0abc-def-ghi-jkl-mnopq',#9,'Bad',$,$,#20,#30,$);\n" + // '-' is not base 64
+            "#4=IFCBEAM('1yNsrd6Vv1Ae4Yk3vqZpNq',#9,'IPE 300',$,'Poutre principale',#20,#30,'B1');\n" +
+            "#5=IFCWALL('2yNsrd6Vv1Ae4Yk3vqZpNq',$,$,$,$,#20,#30,$);\n" +       // IFC4: owner history omitted
+            "ENDSEC;\n";
+        var index = IfcEntityIndex.Read(new StringReader(ifc));
+        Assert.Equal(2, index.Count);
+        Assert.Equal(1, index.Rejected);
+        Assert.True(index.TryGet("1yNsrd6Vv1Ae4Yk3vqZpNq", out var beam));
+        Assert.Equal("IPE 300", beam.Name);
+        Assert.Equal("Poutre principale", beam.ObjectType);
+        Assert.True(index.TryGet("2yNsrd6Vv1Ae4Yk3vqZpNq", out var wall));
+        Assert.Equal("IFCWALL", wall.Entity);
+        Assert.Null(wall.Name);
+        Assert.True(IfcEntityIndex.IsGlobalId("0VZkpIecn7$9mG$7iL8u45"));
+        Assert.False(IfcEntityIndex.IsGlobalId("9VZkpIecn7$9mG$7iL8u45"));
+    }
+
+    [Fact]
+    public void A_large_file_is_read_as_a_stream()
+    {
+        var path = Path.Combine(_root, "big.ifc");
+        using (var w = new StreamWriter(path))
+        {
+            w.WriteLine("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;");
+            for (var i = 0; i < 50000; i++)
+            {
+                var id = "1" + i.ToString("D21");
+                w.WriteLine("#" + (i + 10) + "=IFCMEMBER('" + id + "',#2,'M" + i + "',$,$,#20,#30,$);");
+                w.WriteLine("#" + (i + 100000) + "=IFCCARTESIANPOINT((" + i + ".,0.,0.));");
+            }
+            w.WriteLine("ENDSEC;\nEND-ISO-10303-21;");
+        }
+        var index = IfcEntityIndex.Read(path);
+        Assert.Equal(50000, index.Count);
+        Assert.True(index.TryGet("1" + 49999.ToString("D21"), out var last));
+        Assert.Equal("M49999", last.Name);
+    }
+
+    [Fact]
     public void Step_escapes_are_decoded()
     {
         Assert.Equal("\u00e9t\u00e9", IfcEntityIndex.Decode("\\X2\\00E9\\X0\\t\\X2\\00E9\\X0\\"));

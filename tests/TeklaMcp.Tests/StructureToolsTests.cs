@@ -249,6 +249,51 @@ public class StructureToolsTests : IDisposable
     }
 
     [Fact]
+    public void Clearance_of_a_flat_channel_starts_at_its_flange_tips_not_at_its_axis()
+    {
+        // A channel laid flat, open upwards: web z 0..10, flanges y ±(40..50) up to z 60, axis at z 30
+        // in the void between the flanges. A plate above at z 90. Gap = 90 - 60 = 30 (kea.8 said 60).
+        var parts = new[]
+        {
+            Box(0, -50, 0, 1000, 50, 10), Box(0, -50, 0, 1000, -40, 60), Box(0, 40, 0, 1000, 50, 60),
+        };
+        var channel = new RayPart
+        {
+            Guid = "U", Name = "U", Box = Box(0, -50, 0, 1000, 50, 60),
+            Centerline = { new Point3D(0, 0, 30), new Point3D(1000, 0, 30) },
+            Hits = (o, d, m) => parts.SelectMany(b => ClearanceRunner.BoxHits(b, o, d, m)).ToList(),
+        };
+        var plate = new RayPart { Guid = "P", Name = "PLATE", Box = Box(0, -200, 90, 1000, 200, 100) };
+        plate.Hits = (o, d, m) => ClearanceRunner.BoxHits(plate.Box!, o, d, m);
+
+        var result = ClearanceRunner.Run(new[] { channel }, new[] { plate }, new ClearanceRequest { StepMm = 250 });
+        Assert.Equal(30, result.Minimum!.ClearanceMm, 1);
+        Assert.Equal(60, result.Minimum.FromPoint.Z, 1);
+
+        // With rays on the axis only, the web is still crossed (from behind): gap from the web top.
+        var axisOnly = ClearanceRunner.Run(new[] { channel }, new[] { plate }, new ClearanceRequest { StepMm = 250, RaysAcross = 1 });
+        Assert.Equal(80, axisOnly.Minimum!.ClearanceMm, 1);
+    }
+
+    [Fact]
+    public void Bolts_joining_two_parts_pass_when_each_bolt_is_in_one_of_them()
+    {
+        var boxes = new Dictionary<string, Box3D>
+        {
+            ["U"] = Box(0, 0, 0, 1000, 100, 10),
+            ["SPLICE"] = Box(900, 0, 10, 1200, 100, 20),
+        };
+        var splice = new ShiftBoltGroup
+        {
+            Guid = "g", PartGuids = { "U", "SPLICE" },
+            Positions = { new Point3D(950, 50, 10), new Point3D(1100, 50, 15) }, // second bolt only in the splice
+        };
+        Assert.Empty(ShiftPlanner.CheckBolts(new[] { splice }, boxes));
+        splice.Positions.Add(new Point3D(1500, 50, 15));
+        Assert.Contains("1 of 3", Assert.Single(ShiftPlanner.CheckBolts(new[] { splice }, boxes)));
+    }
+
+    [Fact]
     public void Samples_include_both_ends()
     {
         var points = ClearanceRunner.Samples(new[] { new Point3D(0, 0, 0), new Point3D(250, 0, 0) }, 100).ToList();

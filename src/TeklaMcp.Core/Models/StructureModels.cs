@@ -102,6 +102,8 @@ public sealed class SectionResult
     public string Source { get; set; } = "";
     public List<string> Warnings { get; set; } = new List<string>();
     public string Backend { get; set; } = "";
+    /// <summary>Wall time of the whole call (scan + file + picture), seconds.</summary>
+    public double ElapsedSeconds { get; set; }
     public RenderedImage? Image { get; set; }
 }
 
@@ -200,7 +202,7 @@ public sealed class ShiftResult
     public double? WeightAfterKg { get; set; }
     /// <summary>Bolt groups checked after the shift: every bolt inside the boxes of its parts.</summary>
     public int BoltGroupsChecked { get; set; }
-    /// <summary>Bolt groups with a bolt outside the box of one of its parts (box check, not the exact solid).</summary>
+    /// <summary>Bolt groups with a bolt outside the boxes of ALL its parts (box check, not the exact solid).</summary>
     public List<string> BoltCheckFailures { get; set; } = new List<string>();
     public List<string> Warnings { get; set; } = new List<string>();
 }
@@ -217,6 +219,8 @@ public sealed class ClearanceRequest
     /// <summary>Rays longer than this find nothing (mm).</summary>
     public double MaxDistanceMm { get; set; } = 20000;
     public int MaxSamples { get; set; } = 5000;
+    /// <summary>Rays spread across A's width at each sample (plus one on the axis); the gap starts at A's last exit.</summary>
+    public int RaysAcross { get; set; } = 5;
     public int MaxPartsA { get; set; } = 200;
     public int MaxPartsB { get; set; } = 3000;
 }

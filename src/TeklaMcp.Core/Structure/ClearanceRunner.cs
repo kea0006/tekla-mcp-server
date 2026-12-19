@@ -35,11 +35,13 @@ public static class ClearanceRunner
         var step = Math.Max(1, request.StepMm);
         var max = Math.Max(1, request.MaxDistanceMm);
 
+        var across = Math.Max(1, Math.Min(request.RaysAcross, 15));
         foreach (var a in groupA)
         {
             var summary = new ClearancePartSummary { Guid = a.Guid, Name = a.Name };
             result.PerPart.Add(summary);
-            foreach (var sample in Samples(a.Centerline, step))
+            var line = a.Centerline;
+            foreach (var sample in Samples(line, step))
             {
                 if (result.Samples >= request.MaxSamples)
                 {
@@ -48,30 +50,12 @@ public static class ClearanceRunner
                 }
                 result.Samples++;
                 summary.Samples++;
-
-                var own = Safe(a, sample, dir, max, result);
-                var exit = own.Count > 0 ? own.Max() : 0;
-                var rayBox = new Box3D(Min(sample, Vec.Add(sample, Vec.Scale(dir, max))), Max(sample, Vec.Add(sample, Vec.Scale(dir, max))));
-
+                var tangent = TangentAt(line, sample) ?? new Point3D(1, 0, 0);
                 ClearanceHit? best = null;
-                foreach (var b in groupB)
+                foreach (var origin in RayOrigins(a, sample, tangent, dir, across))
                 {
-                    if (string.Equals(b.Guid, a.Guid, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (b.Box != null && (!Vec.Overlaps(b.Box, rayBox) || Vec.RayBox(sample, dir, b.Box, max) == null)) continue;
-                    result.Rays++;
-                    var hits = Safe(b, sample, dir, max, result);
-                    if (hits.Count == 0) continue;
-                    var first = hits.Min();
-                    var gap = first - exit;
-                    if (best != null && gap >= best.ClearanceMm) continue;
-                    best = new ClearanceHit
-                    {
-                        ClearanceMm = Math.Round(gap, 1),
-                        At = Vec.Round(sample, 1),
-                        FromPoint = Vec.Round(Vec.Add(sample, Vec.Scale(dir, exit)), 1),
-                        ToPoint = Vec.Round(Vec.Add(sample, Vec.Scale(dir, first)), 1),
-                        PartAGuid = a.Guid, PartAName = a.Name, PartBGuid = b.Guid, PartBName = b.Name,
-                    };
+                    var hit = Cast(a, groupB, origin, sample, dir, max, result);
+                    if (hit != null && (best == null || hit.ClearanceMm < best.ClearanceMm)) best = hit;
                 }
                 if (best == null) continue;
                 summary.SamplesWithHit++;
@@ -87,6 +71,106 @@ public static class ClearanceRunner
         if (result.Truncated)
             result.Warnings.Add("Stopped at maxSamples=" + request.MaxSamples + ": raise it or the step to cover every A part.");
         return result;
+    }
+
+    /// <summary>
+    /// Ray origins for one centerline sample: the sample itself plus points spread across A's width
+    /// (perpendicular to the centerline and to the direction), each moved BACK along the direction
+    /// until it is behind A's box. The axis of a channel laid flat runs in the void between its
+    /// flanges; a ray from the axis alone measured from the axis, not from the flange tips (kea.8:
+    /// 63 mm instead of ~30).
+    /// </summary>
+    private static IEnumerable<(Point3D Start, double Back)> RayOrigins(RayPart a, Point3D sample, Point3D tangent, Point3D dir, int across)
+    {
+        var back = 0.0;
+        var lateral = Vec.Unit(Vec.Cross(dir, tangent));
+        double lo = 0, hi = 0;
+        if (a.Box != null)
+        {
+            foreach (var c in Corners(a.Box))
+            {
+                var d = Vec.Sub(c, sample);
+                back = Math.Max(back, -Vec.Dot(d, dir));
+                if (lateral != null)
+                {
+                    var l = Vec.Dot(d, lateral);
+                    lo = Math.Min(lo, l);
+                    hi = Math.Max(hi, l);
+                }
+            }
+        }
+        back += 10;
+        var offsets = new List<double> { 0 };
+        if (lateral != null && across > 1 && hi - lo > 1)
+            for (var i = 0; i < across; i++)
+                offsets.Add(lo + 0.5 + (hi - lo - 1) * i / (across - 1));
+        foreach (var o in offsets)
+        {
+            var p = lateral != null ? Vec.Add(sample, Vec.Scale(lateral, o)) : sample;
+            yield return (Vec.Sub(p, Vec.Scale(dir, back)), back);
+        }
+    }
+
+    /// <summary>
+    /// One ray: A's LAST exit along it is where the gap starts; the first B surface beyond A's
+    /// first entry is where it ends (before the exit = overlap, a negative gap). A ray that does
+    /// not cross A measures nothing.
+    /// </summary>
+    private static ClearanceHit? Cast(RayPart a, IReadOnlyList<RayPart> groupB, (Point3D Start, double Back) ray,
+        Point3D sample, Point3D dir, double max, ClearanceResult result)
+    {
+        var length = max + ray.Back;
+        var own = Safe(a, ray.Start, dir, length, result);
+        if (own.Count == 0) return null;
+        var entry = own.Min();
+        var exit = own.Max();
+        var end = Vec.Add(ray.Start, Vec.Scale(dir, length));
+        var rayBox = new Box3D(Min(ray.Start, end), Max(ray.Start, end));
+        ClearanceHit? best = null;
+        foreach (var b in groupB)
+        {
+            if (string.Equals(b.Guid, a.Guid, StringComparison.OrdinalIgnoreCase)) continue;
+            if (b.Box != null && (!Vec.Overlaps(b.Box, rayBox) || Vec.RayBox(ray.Start, dir, b.Box, length) == null)) continue;
+            result.Rays++;
+            var hits = Safe(b, ray.Start, dir, length, result).Where(t => t > entry + 1e-6).ToList();
+            if (hits.Count == 0) continue;
+            var first = hits.Min();
+            var gap = first - exit;
+            if (best != null && gap >= best.ClearanceMm) continue;
+            best = new ClearanceHit
+            {
+                ClearanceMm = Math.Round(gap, 1),
+                At = Vec.Round(sample, 1),
+                FromPoint = Vec.Round(Vec.Add(ray.Start, Vec.Scale(dir, exit)), 1),
+                ToPoint = Vec.Round(Vec.Add(ray.Start, Vec.Scale(dir, first)), 1),
+                PartAGuid = a.Guid, PartAName = a.Name, PartBGuid = b.Guid, PartBName = b.Name,
+            };
+        }
+        return best;
+    }
+
+    private static Point3D? TangentAt(IReadOnlyList<Point3D> line, Point3D p)
+    {
+        Point3D? best = null;
+        var bestDistance = double.MaxValue;
+        for (var i = 1; i < line.Count; i++)
+        {
+            var seg = Vec.Sub(line[i], line[i - 1]);
+            var len2 = Vec.Dot(seg, seg);
+            if (len2 < 1e-9) continue;
+            var t = Math.Max(0, Math.Min(1, Vec.Dot(Vec.Sub(p, line[i - 1]), seg) / len2));
+            var d = Vec.Distance(p, Vec.Add(line[i - 1], Vec.Scale(seg, t)));
+            if (d < bestDistance) { bestDistance = d; best = Vec.Unit(seg); }
+        }
+        return best;
+    }
+
+    private static IEnumerable<Point3D> Corners(Box3D b)
+    {
+        foreach (var x in new[] { b.Min.X, b.Max.X })
+        foreach (var y in new[] { b.Min.Y, b.Max.Y })
+        foreach (var z in new[] { b.Min.Z, b.Max.Z })
+            yield return new Point3D(x, y, z);
     }
 
     /// <summary>Points every <paramref name="step"/> along a polyline, both ends included.</summary>

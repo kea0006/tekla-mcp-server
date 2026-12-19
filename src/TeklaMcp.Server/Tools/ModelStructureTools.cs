@@ -58,6 +58,7 @@ public static class ModelStructureTools
         if (!string.IsNullOrWhiteSpace(path))
             ServerMode.ThrowIfReadOnly("tekla_section_by_plane with path (it writes a file)");
         var (planePoint, planeNormal, note) = ResolvePlane(model, point, normal, gridAxis, gridLabel);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         if (!PlaneFrame.TryCreate(planePoint, planeNormal, out var frame, out var planeError))
             throw new ModelContextProtocol.McpException(planeError);
 
@@ -77,6 +78,7 @@ public static class ModelStructureTools
         SectionResult result;
         try { result = SectionMath.Finish(scan, frame, policy, path, null, image); }
         catch (ArgumentException ex) { throw new ModelContextProtocol.McpException(ex.Message); }
+        result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
 
         if (result.Image is RenderedImage png)
         {
@@ -144,8 +146,9 @@ public static class ModelStructureTools
 
     [McpServerTool(Name = "tekla_clearance", ReadOnly = true, OpenWorld = false)]
     [Description(
-        "Measure the free gap from group A to group B along a direction (default up): rays start every " +
-        "step mm along each A part's centerline, leave A, and the first B part they meet gives the gap. " +
+        "Measure the free gap from group A to group B along a direction (default up): at every step mm along " +
+        "each A part's centerline, rays spread across A's width cross A's solid; the gap runs from where a ray " +
+        "LAST leaves A to the first B surface it meets. " +
         "Returns the minimum gap with its location and the two parts, plus a per-A-part summary (min, max, " +
         "rays that hit). A negative gap means B starts inside A (overlap). Live: Solid.Intersect with each " +
         "ray on the real solids. Example: groupA='name:ARBALETRIER', groupB='name:VOLIGE*', direction='0,0,1'.")]
@@ -161,8 +164,12 @@ public static class ModelStructureTools
         double stepMm = 100,
         [Description("Rays longer than this find nothing (mm, default 20000).")]
         double maxDistanceMm = 20000,
-        [Description("Cap on rays (default 5000).")]
-        int maxSamples = 5000)
+        [Description("Cap on centerline samples (default 5000).")]
+        int maxSamples = 5000,
+        [Description("Rays spread across each A part's width at every sample, besides the one on the axis " +
+                     "(default 5, max 15). The gap starts where the ray LAST leaves A's solid (flange tips of a " +
+                     "channel laid flat), never at the axis.")]
+        int raysAcross = 5)
     {
         var a = Families(groupA, "groupA");
         var b = Families(groupB, "groupB");
@@ -179,6 +186,7 @@ public static class ModelStructureTools
             StepMm = Math.Max(5, stepMm),
             MaxDistanceMm = Math.Max(1, maxDistanceMm),
             MaxSamples = Math.Max(1, Math.Min(maxSamples, 50000)),
+            RaysAcross = Math.Max(0, Math.Min(raysAcross, 15)),
         });
     }
 

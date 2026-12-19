@@ -18,12 +18,16 @@ public sealed class IfcEntityIndex
     {
         public string Entity { get; set; } = "";
         public string? Name { get; set; }
+        public string? ObjectType { get; set; }
     }
 
     private readonly Dictionary<string, Entry> _byGuid = new Dictionary<string, Entry>(StringComparer.Ordinal);
 
     public int Count => _byGuid.Count;
     public long LinesRead { get; private set; }
+
+    /// <summary>Statements with a GlobalId-sized first string that is not a valid IFC GlobalId (skipped).</summary>
+    public int Rejected { get; private set; }
     public bool Truncated { get; private set; }
 
     public IEnumerable<string> Guids => _byGuid.Keys;
@@ -99,9 +103,40 @@ public sealed class IfcEntityIndex
         var pos = open + 1;
         var guid = ReadString(statement, ref pos);
         if (guid == null || guid.Length != 22) return;
-        if (!SkipArgument(statement, ref pos)) { _byGuid[guid] = new Entry { Entity = entity }; return; } // owner history
+        // A rooted object's second attribute is its OwnerHistory: a #reference (IFC2X3) or $ (IFC4).
+        // Materials, styles, persons… also start with a string that can be 22 characters long.
+        var owner = PeekArgument(statement, pos);
+        if (!(owner.StartsWith("#", StringComparison.Ordinal) || owner == "$")) return;
+        if (!IsGlobalId(guid))
+        {
+            Rejected++;
+            return;
+        }
+        if (!SkipArgument(statement, ref pos)) { _byGuid[guid] = new Entry { Entity = entity }; return; }
         var name = ReadString(statement, ref pos);
-        _byGuid[guid] = new Entry { Entity = entity, Name = name };
+        string? objectType = null;
+        if (pos < statement.Length && statement[pos - 1] == ',' && SkipArgument(statement, ref pos)) // description
+            objectType = ReadString(statement, ref pos);
+        _byGuid[guid] = new Entry { Entity = entity, Name = name, ObjectType = objectType };
+    }
+
+    /// <summary>An IFC GlobalId: 22 characters of the IFC base-64 alphabet, the first one 0–3.</summary>
+    public static bool IsGlobalId(string? value)
+    {
+        if (value == null || value.Length != 22) return false;
+        if (value[0] < '0' || value[0] > '3') return false;
+        foreach (var c in value)
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '$'))
+                return false;
+        return true;
+    }
+
+    private static string PeekArgument(string s, int pos)
+    {
+        while (pos < s.Length && s[pos] == ' ') pos++;
+        var start = pos;
+        while (pos < s.Length && s[pos] != ',' && s[pos] != ')') pos++;
+        return s.Substring(start, pos - start).Trim();
     }
 
     /// <summary>Reads a quoted STEP string at pos (after optional spaces) and moves past the following comma.</summary>

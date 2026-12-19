@@ -143,26 +143,24 @@ public static class ShiftPlanner
     }
 
     /// <summary>
-    /// After the shift: every bolt of a moved/checked group must lie inside the box of each part it
-    /// bolts (grown by <paramref name="toleranceMm"/>). A box check, not the exact solid.
+    /// After the shift: every bolt of a checked group must lie inside at least one of the boxes of the
+    /// parts it bolts (grown by <paramref name="toleranceMm"/>). A box check, not the exact solid.
     /// </summary>
     public static List<string> CheckBolts(
         IEnumerable<ShiftBoltGroup> groups, IReadOnlyDictionary<string, Box3D> boxes, double toleranceMm = 5)
     {
+        // A bolt joining two parts (splice plate + channel) sits in the UNION of their boxes, not in
+        // each one: testing each part separately flagged 12 sound splices on V5 (kea.8).
         var failures = new List<string>();
         foreach (var group in groups)
         {
-            foreach (var partGuid in group.PartGuids.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (!boxes.TryGetValue(partGuid, out var box)) continue;
-                var outside = group.Positions.Count(p => !Vec.Inside(box, p, toleranceMm));
-                if (outside > 0)
-                {
-                    failures.Add("bolt group " + group.Guid + ": " + outside + " of " + group.Positions.Count +
-                                 " bolts outside part " + partGuid);
-                    break;
-                }
-            }
+            var partBoxes = group.PartGuids.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(boxes.ContainsKey).Select(g => boxes[g]).ToList();
+            if (partBoxes.Count == 0) continue;
+            var outside = group.Positions.Count(p => !partBoxes.Any(box => Vec.Inside(box, p, toleranceMm)));
+            if (outside > 0)
+                failures.Add("bolt group " + group.Guid + ": " + outside + " of " + group.Positions.Count +
+                             " bolts outside every part of the group (" + string.Join(", ", group.PartGuids) + ")");
         }
         return failures;
     }

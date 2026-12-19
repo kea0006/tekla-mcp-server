@@ -474,9 +474,12 @@ public sealed partial class TeklaModelService
                 {
                     info.Entity = entry.Entity;
                     info.Name = entry.Name ?? "";
+                    info.ObjectType = entry.ObjectType ?? "";
                 }
                 if (lookup.ExternalByTeklaGuid.TryGetValue(info.Guid, out var external)) info.ExternalGuid = external;
-                if (string.IsNullOrWhiteSpace(info.Name) && values["NAME"] is string reportName) info.Name = reportName;
+                // NAME on a reference object can be the reference model's FILE (field report kea.8): never a name.
+                if (string.IsNullOrWhiteSpace(info.Name) && values["NAME"] is string reportName && !LooksLikeFile(reportName))
+                    info.Name = reportName;
 
                 if (entityFilter.Count > 0 && !entityFilter.Contains(info.Entity ?? "")) continue;
                 if (request.Region != null && !ReferenceRegion.Meets(info, request.Region)) continue;
@@ -488,6 +491,10 @@ public sealed partial class TeklaModelService
             state.Message = Aggregation.Append(state.Message, noBox + " object(s) had no BOUNDING_BOX_* report values" +
                                                (request.Region != null ? " and were left out by the region filter." : "."));
     }
+
+    private static bool LooksLikeFile(string value) =>
+        value.IndexOf('\\') >= 0 || value.IndexOf('/') >= 0 ||
+        value.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".ifczip", StringComparison.OrdinalIgnoreCase);
 
     private static IfcLookup GetIfcLookup(TSM.ReferenceModel referenceModel)
     {
@@ -507,52 +514,110 @@ public sealed partial class TeklaModelService
 
         var lookup = new IfcLookup();
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        IfcEntityIndex index;
         try
         {
-            var index = IfcEntityIndex.Read(file);
-            var externals = index.Guids.ToList();
-            // TODO(windows): the order of the answer is assumed to follow the request; checked on samples below.
-            var mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(externals);
-            var aligned = mapped != null && mapped.Count == externals.Count && SamplesAgree(referenceModel, externals, mapped);
-            if (aligned)
-            {
-                for (var i = 0; i < externals.Count; i++)
-                {
-                    if (string.IsNullOrWhiteSpace(mapped![i]) || !index.TryGet(externals[i], out var entry)) continue;
-                    var teklaGuid = mapped[i].Trim().Trim('{', '}');
-                    lookup.ByTeklaGuid[teklaGuid] = entry;
-                    lookup.ExternalByTeklaGuid[teklaGuid] = externals[i];
-                }
-                lookup.Note = "IFC type/name read from " + System.IO.Path.GetFileName(file) + " (" + index.Count + " IFC objects, " +
-                              Math.Round(clock.Elapsed.TotalSeconds, 1) + " s, cached for later pages).";
-            }
-            else
-            {
-                lookup.Note = "IFC type/name: Tekla's external-GUID mapping did not line up with the file (" +
-                              (mapped?.Count ?? 0) + " answers for " + externals.Count + " GUIDs) — types and names left empty. " +
-                              "details=true reads them per object (slow).";
-            }
+            // Streamed line by line; a 719 MB Archicad IFC2X3 is never held in memory.
+            index = IfcEntityIndex.Read(file);
         }
         catch (Exception ex)
         {
             lookup.Note = "IFC type/name: reading " + System.IO.Path.GetFileName(file) + " failed: " + ErrorText.Flatten(ex);
+            lock (IfcLookups) IfcLookups[key] = lookup;
+            return lookup;
+        }
+        var readSeconds = Math.Round(clock.Elapsed.TotalSeconds, 1);
+
+        // Tekla's batch call refuses the WHOLE batch when one GUID is not to its liking
+        // ("ArgumentException: Invalid identifier", field report kea.8). Ask in chunks and split a
+        // refused chunk in two until the offending GUIDs are isolated and left out.
+        var externals = index.Guids.ToList();
+        var refused = new List<string>();
+        var errors = new List<string>();
+        var checkedAlignment = false;
+        var aligned = true;
+        var pending = new Stack<List<string>>();
+        for (var i = externals.Count == 0 ? -1 : (externals.Count - 1) / 1000 * 1000; i >= 0; i -= 1000)
+            pending.Push(externals.Skip(i).Take(1000).ToList());
+        while (pending.Count > 0 && aligned)
+        {
+            var chunk = pending.Pop();
+            if (chunk.Count == 0) continue;
+            List<string>? mapped = null;
+            try
+            {
+                // TODO(windows): the order of the answer is assumed to follow the request; checked on samples.
+                mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(chunk);
+            }
+            catch (Exception ex)
+            {
+                if (chunk.Count == 1)
+                {
+                    refused.Add(chunk[0]);
+                    if (errors.Count < 3) errors.Add(chunk[0] + ": " + ErrorText.Flatten(ex));
+                    continue;
+                }
+                var half = chunk.Count / 2;
+                pending.Push(chunk.Skip(half).ToList());
+                pending.Push(chunk.Take(half).ToList());
+                continue;
+            }
+            if (mapped == null || mapped.Count != chunk.Count)
+            {
+                aligned = false;
+                break;
+            }
+            if (!checkedAlignment)
+            {
+                var agree = SamplesAgree(referenceModel, chunk, mapped);
+                if (agree == false) { aligned = false; break; }
+                if (agree == true) checkedAlignment = true;
+            }
+            for (var i = 0; i < chunk.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(mapped[i]) || !index.TryGet(chunk[i], out var entry)) continue;
+                var teklaGuid = mapped[i].Trim().Trim('{', '}');
+                lookup.ByTeklaGuid[teklaGuid] = entry;
+                lookup.ExternalByTeklaGuid[teklaGuid] = chunk[i];
+            }
+        }
+
+        if (!aligned)
+        {
+            lookup.ByTeklaGuid.Clear();
+            lookup.ExternalByTeklaGuid.Clear();
+            lookup.Note = "IFC type/name: Tekla's external-GUID mapping did not line up with " + System.IO.Path.GetFileName(file) +
+                          " — types and names left empty. details=true reads them per object (slow).";
+        }
+        else
+        {
+            lookup.Note = "IFC type/name read from " + System.IO.Path.GetFileName(file) + " (" + index.Count + " IFC objects in " +
+                          readSeconds + " s, " + lookup.ByTeklaGuid.Count + " matched in Tekla, " +
+                          Math.Round(clock.Elapsed.TotalSeconds, 1) + " s in all; cached for later pages)." +
+                          (index.Rejected > 0 ? " " + index.Rejected + " statement(s) with a malformed GlobalId skipped." : "") +
+                          (refused.Count > 0 ? " Tekla refused " + refused.Count + " GlobalId(s), left without type: " +
+                                               string.Join("; ", errors) + "." : "") +
+                          (checkedAlignment ? "" : " Order not confirmed on samples.");
         }
         lock (IfcLookups) IfcLookups[key] = lookup;
         return lookup;
     }
 
-    private static bool SamplesAgree(TSM.ReferenceModel referenceModel, List<string> externals, List<string> mapped)
+    /// <summary>true = samples agree, false = a sample disagrees, null = nothing could be checked.</summary>
+    private static bool? SamplesAgree(TSM.ReferenceModel referenceModel, List<string> externals, List<string> mapped)
     {
         var checkedCount = 0;
         for (var i = 0; i < externals.Count && checkedCount < 3; i += Math.Max(1, externals.Count / 3))
         {
             if (string.IsNullOrWhiteSpace(mapped[i])) continue;
-            var direct = referenceModel.GetReferenceModelObjectByExternalGuid(externals[i]);
+            TSM.ReferenceModelObject? direct = null;
+            try { direct = referenceModel.GetReferenceModelObjectByExternalGuid(externals[i]); }
+            catch { continue; }
             if (direct == null) continue;
             if (!string.Equals(ModelGuid(direct), mapped[i].Trim().Trim('{', '}'), StringComparison.OrdinalIgnoreCase)) return false;
             checkedCount++;
         }
-        return checkedCount > 0;
+        return checkedCount > 0 ? true : (bool?)null;
     }
 
     /// <summary>
