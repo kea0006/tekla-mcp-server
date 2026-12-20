@@ -73,6 +73,7 @@ public class ReferenceFastReadTests : IDisposable
         Assert.True(index.TryGet("1yNsrd6Vv1Ae4Yk3vqZpNq", out var beam));
         Assert.Equal("IPE 300", beam.Name);
         Assert.Equal("Poutre principale", beam.ObjectType);
+        Assert.True(index.ObjectTypesFilled >= 1);
         Assert.True(index.TryGet("2yNsrd6Vv1Ae4Yk3vqZpNq", out var wall));
         Assert.Equal("IFCWALL", wall.Entity);
         Assert.Null(wall.Name);

@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **136 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **137 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 55 tools are `readOnlyHint=true`; the other 81
+approve reads without asking and ask before writes: 56 tools are `readOnlyHint=true`; the other 81
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -195,6 +195,7 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_section_by_plane` | Cut the parts by a plane (point + normal, or a grid line `gridAxis`/`gridLabel`), optionally filtered by family (`name:ARBALETRIER; class:3`). Each cut contour comes in plane coordinates (u, z) with name, profile and GUID — in a `.json` or `.dxf` file (`path`, same roots as the exports) or in the answer (capped); `image=true` adds a PNG. Live: `Solid.IntersectAllFaces`. Writes nothing in the model. |
 | `tekla_shift_structure` | Move a structure by a vector, keeping `fixedParts` in place and stretching `stretch` parts (columns: the end away from the fixed parts moves). Bolt groups on one moved part follow it and are NOT moved again; groups across several parts are moved explicitly; fittings/cuts and bolts at a stretched end move with it. Preview first; after apply, total weight before/after and a bolts-inside-their-parts check. `+v` then `-v` gives the same model. |
 | `tekla_clearance` | Free gap from group A to group B along a direction (default up): rays every `stepMm` along A's centerline, on the axis and across A's real width (`raysAcross`, edges 3 mm inside the section, gap from where a ray last leaves A); minimum gap with location and parts, plus a per-A-part summary. Live: `Solid.Intersect` on the real solids. Read-only. |
+| `tekla_check_clashes` | Clashes confirmed on the solids: part boxes as the fast filter, then each pair whose boxes meet is crossed by a grid of rays along X, Y and Z (`raysPerSide`, default 5) and classified `overlap` (steel of both along every axis, `depthMm`), `contact` (within `toleranceMm`, default 1), `clear` (false alarm of the boxes), `linked` (joined by a bolt group or a weld, skipped unless `includeLinked`) or `unchecked` (`maxPairs`/`maxSeconds` reached). `boxOverlapMm` keeps the rough estimate next to the exact result. Read-only. |
 | `tekla_create_bolt_group` | One bolt group from global bolt positions + bolt axis: the server picks the plane and spacings, reads the real positions back, corrects a uniform offset once (`correctedOffset`) and reports each bolt's deviation. Washers/nuts explicit (default: one washer and one nut, nut side). |
 | `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
 

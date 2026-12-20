@@ -191,6 +191,59 @@ public static class ModelStructureTools
         });
     }
 
+    // ------------------------------------------------------------------ clashes ----
+
+    [McpServerTool(Name = "tekla_check_clashes", ReadOnly = true, OpenWorld = false)]
+    [Description(
+        "Check clashes between parts, each one confirmed on the real solids. The parts' boxes are the fast first " +
+        "filter; every pair whose boxes meet is then crossed by a grid of rays parallel to X, Y and Z (Solid.Intersect " +
+        "live) and classified: 'overlap' (steel of both parts along every axis, deeper than toleranceMm; depthMm = " +
+        "the smallest per-axis depth), 'contact' (touching within toleranceMm: a plate bearing on a flange), " +
+        "'clear' (the boxes met, the solids do not: a false alarm of the box estimate, hidden unless includeClear), " +
+        "'linked' (joined by a bolt group or a weld: not tested and hidden unless includeLinked), 'unchecked' " +
+        "(maxPairs/maxSeconds reached). Each finding keeps boxOverlapMm, the rough estimate, next to the exact " +
+        "result. Reads only. Example: groupA='name:POUTRE CINTREE', groupB='name:ARBALETRIER'.")]
+    public static ClashResult CheckClashes(
+        ITeklaModelService model,
+        [Description("Group A, the parts to check. " + FilterSyntax)]
+        string groupA,
+        [Description("Group B to check A against; empty = A against itself. " + FilterSyntax)]
+        string? groupB = null,
+        [Description("Overlaps up to this depth and gaps up to it count as contacts (mm, default 1).")]
+        double toleranceMm = 1,
+        [Description("Rays per side of the grid along each axis through a box overlap (default 5 → 75 rays per pair, max 15).")]
+        int raysPerSide = 5,
+        [Description("List the pairs joined by a bolt group or a weld (default false: counted only).")]
+        bool includeLinked = false,
+        [Description("List the box overlaps the exact test found clear (default false: counted only).")]
+        bool includeClear = false,
+        [Description("Box-overlap pairs tested exactly, deepest first (default 300, max 3000).")]
+        int maxPairs = 300,
+        [Description("Time budget for the exact tests, checked between pairs (s, default 40, max 50).")]
+        double maxSeconds = 40,
+        [Description("Cap on parts read per group (default 2000).")]
+        int maxParts = 2000,
+        [Description("Cap on findings listed (default 200).")]
+        int maxResults = 200)
+    {
+        var a = Families(groupA, "groupA");
+        if (a.IsEmpty) throw new ModelContextProtocol.McpException("groupA is required. " + FilterSyntax);
+        var b = string.IsNullOrWhiteSpace(groupB) ? new PartFilter() : Families(groupB, "groupB");
+        return model.CheckClashes(new ClashRequest
+        {
+            GroupA = a,
+            GroupB = b,
+            ToleranceMm = Math.Max(0, Math.Min(toleranceMm, 50)),
+            RaysPerSide = Math.Max(1, Math.Min(raysPerSide, 15)),
+            IncludeLinked = includeLinked,
+            IncludeClear = includeClear,
+            MaxPairs = Math.Max(1, Math.Min(maxPairs, 3000)),
+            MaxSeconds = Math.Max(1, Math.Min(maxSeconds, 50)),
+            MaxParts = Math.Max(1, Math.Min(maxParts, 20000)),
+            MaxResults = Math.Max(1, Math.Min(maxResults, 2000)),
+        });
+    }
+
     // ------------------------------------------------------------------ bolts ----
 
     [McpServerTool(Name = "tekla_create_bolt_group", ReadOnly = false, Destructive = false, Idempotent = false,

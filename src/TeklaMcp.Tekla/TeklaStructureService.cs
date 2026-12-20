@@ -402,6 +402,137 @@ public sealed partial class TeklaModelService
         });
     }
 
+    // ------------------------------------------------------------------ clashes ----
+
+    public ClashResult CheckClashes(ClashRequest request)
+    {
+        request = request ?? new ClashRequest();
+        var model = GetConnectedModel();
+        var clock = Stopwatch.StartNew();
+        return InGlobalWorkPlane(model, () =>
+        {
+            var a = new List<ClashPart>();
+            var b = new List<ClashPart>();
+            var parts = new Dictionary<string, TSM.Part>(StringComparer.OrdinalIgnoreCase);
+            var solids = new Dictionary<string, TSM.Solid?>(StringComparer.OrdinalIgnoreCase);
+            var warnings = new List<string>();
+            var solidBoxes = 0;
+            var useReportBox = true;
+            var reportChecks = 0;
+            var self = request.GroupB.IsEmpty;
+            foreach (var mo in EnumerateParts(model))
+            {
+                if (!(mo is TSM.Part part)) continue;
+                var inA = InPartFilter(request.GroupA, part) && a.Count < request.MaxParts;
+                var inB = !self && InPartFilter(request.GroupB, part) && b.Count < request.MaxParts;
+                if (!inA && !inB) continue;
+                var guid = ModelGuid(part);
+                // Fast filter on the report box (one call); the solid only for pairs whose boxes meet.
+                var box = useReportBox ? ReportBox(part) : null;
+                if (box != null && reportChecks < 3)
+                {
+                    // The report box is trusted only after it matched the solid's box on the first parts.
+                    reportChecks++;
+                    var solidBox = SolidBox(part, out var checkedSolid);
+                    solids[guid] = checkedSolid;
+                    if (solidBox != null && (Vec.Distance(solidBox.Min, box.Min) > 5 || Vec.Distance(solidBox.Max, box.Max) > 5))
+                    {
+                        useReportBox = false;
+                        warnings.Add("BOUNDING_BOX_* report values differ from the solid's box (" + part.Name +
+                                     "): boxes are taken from the solids (slower).");
+                        box = solidBox;
+                    }
+                }
+                if (box == null)
+                {
+                    box = SolidBox(part, out var solid);
+                    if (box == null) continue;
+                    solids[guid] = solid;
+                    if (useReportBox) solidBoxes++;
+                }
+                parts[guid] = part;
+                var clash = new ClashPart
+                {
+                    Guid = guid, Name = part.Name ?? "", Profile = part.Profile?.ProfileString ?? "", Box = box,
+                    Hits = (origin, dir, max) =>
+                    {
+                        if (!solids.TryGetValue(guid, out var solid))
+                        {
+                            SolidBox(part, out solid);
+                            solids[guid] = solid;
+                        }
+                        if (solid == null) throw new InvalidOperationException("no solid");
+                        var list = new List<double>();
+                        // TODO(windows): Solid.Intersect(LineSegment), as in tekla_clearance (verified live there).
+                        foreach (var hit in solid.Intersect(new TSG.LineSegment(ToPoint(origin), ToPoint(Vec.Add(origin, Vec.Scale(dir, max))))) ?? new ArrayList())
+                            if (hit is TSG.Point point) list.Add(Vec.Dot(Vec.Sub(ToPoint3D(point), origin), dir));
+                        return list;
+                    },
+                };
+                if (inA) a.Add(clash);
+                if (inB) b.Add(clash);
+            }
+
+            var links = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> LinksOf(string guid)
+            {
+                if (links.TryGetValue(guid, out var known)) return known;
+                var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var part = parts[guid];
+                // TODO(windows): GetBolts/GetWelds per part, only for parts of a box-overlap pair.
+                foreach (var bolt in Drain(part.GetBolts()).OfType<TSM.BoltGroup>())
+                {
+                    var name = "bolt group " + ModelGuid(bolt);
+                    foreach (var other in new[] { bolt.PartToBoltTo, bolt.PartToBeBolted }
+                                 .Concat((bolt.GetOtherPartsToBolt() ?? new ArrayList()).OfType<TSM.Part>()))
+                        if (other != null) found[ModelGuid(other)] = name;
+                }
+                foreach (var weld in Drain(part.GetWelds()).OfType<TSM.BaseWeld>())
+                {
+                    var name = "weld " + ModelGuid(weld);
+                    foreach (var other in new[] { weld.MainObject, weld.SecondaryObject })
+                        if (other != null && !found.ContainsKey(ModelGuid(other))) found[ModelGuid(other)] = name;
+                }
+                found.Remove(guid);
+                links[guid] = found;
+                return found;
+            }
+
+            var result = ClashRunner.Run(a, self ? null : b, request,
+                (x, y) => LinksOf(x.Guid).TryGetValue(y.Guid, out var link) ? link : null);
+            result.Warnings.InsertRange(0, warnings);
+            if (solidBoxes > 0)
+                result.Warnings.Add(solidBoxes + " part(s) had no BOUNDING_BOX_* report values: their box came from the solid.");
+            if (a.Count >= request.MaxParts || b.Count >= request.MaxParts)
+            {
+                result.Truncated = true;
+                result.Warnings.Add("A group reached maxParts=" + request.MaxParts + ": narrow the filters.");
+            }
+            result.Backend = BackendName;
+            result.Source = "box-filter+solid-rays";
+            result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
+            return result;
+        });
+    }
+
+    /// <summary>The part's box from its BOUNDING_BOX_* report values (current = global work plane); null when absent.</summary>
+    private static Box3D? ReportBox(TSM.Part part)
+    {
+        var values = new Hashtable();
+        try
+        {
+            part.GetAllReportProperties(new ArrayList(), BoxNames, new ArrayList(), ref values);
+        }
+        catch
+        {
+            return null;
+        }
+        if (!BoxNames.Cast<string>().All(n => values[n] is double)) return null;
+        return new Box3D(
+            new Point3D((double)values["BOUNDING_BOX_MIN_X"], (double)values["BOUNDING_BOX_MIN_Y"], (double)values["BOUNDING_BOX_MIN_Z"]),
+            new Point3D((double)values["BOUNDING_BOX_MAX_X"], (double)values["BOUNDING_BOX_MAX_Y"], (double)values["BOUNDING_BOX_MAX_Z"]));
+    }
+
     // ------------------------------------------------------------------ bolts ----
 
     public BoltCreateResult CreateBoltGroup(BoltGroupSpec spec, bool apply)

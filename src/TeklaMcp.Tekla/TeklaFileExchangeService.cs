@@ -562,7 +562,8 @@ public sealed partial class TeklaModelService
         var link = probe.Choose();
         var name = System.IO.Path.GetFileName(file);
         var header = "IFC type/name from " + name + " (" + index.Count + " IFC objects read in " + readSeconds + " s" +
-                     (index.Rejected > 0 ? ", " + index.Rejected + " malformed GlobalId(s) skipped" : "") + ")";
+                     (index.Rejected > 0 ? ", " + index.Rejected + " malformed GlobalId(s) skipped" : "") +
+                     "; the file fills ObjectType on " + index.ObjectTypesFilled + " of them)";
         if (link == null)
         {
             lookup.Note = header + ": no link between Tekla's reference objects and the file's GlobalIds was found on a sample, " +

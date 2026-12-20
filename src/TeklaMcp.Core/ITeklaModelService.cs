@@ -378,6 +378,13 @@ public interface ITeklaModelService
     ClearanceResult CheckClearance(ClearanceRequest request);
 
     /// <summary>
+    /// Clash check (lot 6): box overlaps as the fast filter, each confirmed by rays on both real solids
+    /// and classified overlap / contact / clear / linked (joined by a bolt group or a weld) /
+    /// unchecked (budget reached). Reads only. Parts not found by the filters are simply not checked.
+    /// </summary>
+    ClashResult CheckClashes(ClashRequest request);
+
+    /// <summary>
     /// Create a bolt group whose bolts land on the given global positions (lot 3d), read the real
     /// positions back and compare. Preview unless apply.
     /// </summary>

@@ -761,6 +761,21 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   The cheapest link with ≥ 15/20 is used; the counts go into the message either way. Which one wins
   live is not known yet.
 
+## Clash check (fork lot 6) — not yet verified live
+
+- **Boxes** from the `BOUNDING_BOX_*` report values (one call per part), trusted only after they
+  matched `GetSolid()`'s box within 5 mm on the first 3 parts; otherwise every box comes from the
+  solid, with a warning. `GetSolid()` is then read only for parts of a box-overlap pair.
+- **Exact test** — `Solid.Intersect(LineSegment)` (as in `tekla_clearance`, verified live there) on a
+  grid of rays along X, Y and Z through the boxes' intersection; segments start and end outside both
+  boxes, so each part's crossings pair into inside stretches (an odd count = grazing, ray skipped).
+  Overlap only when EVERY axis that saw both parts shows common steel deeper than the tolerance: two
+  parts touching on a face show "common" steel only along rays lying in that face.
+- **Links** — `Part.GetBolts()` (`PartToBoltTo`, `PartToBeBolted`, `GetOtherPartsToBolt()`) and
+  `Part.GetWelds()` (`MainObject`, `SecondaryObject`), read only for parts of a candidate pair.
+- `ClashCheckHandler` (Tekla's own clash check) is not used: it runs asynchronously in the UI and
+  reports through events.
+
 ## Checkpoints and welds by pair (fork lot 5) — not yet verified live
 
 All of these carry `// TODO(windows):` in `TeklaCheckpointService.cs`.

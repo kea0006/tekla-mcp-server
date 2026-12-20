@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back and reopens the model), `tekla_delete_welds` (only the welds between two parts; the other
   welds of the parts are checked after the delete). `tekla_run_csharp` returns `balanceBefore`,
   `balanceAfter` and `balanceDelta` for mutating runs (`balance=false` skips it).
+- Clash check (fork lot 6): `tekla_check_clashes` — box overlaps as the first filter, each pair then
+  confirmed with rays along X, Y and Z on both solids and classified overlap / contact / clear /
+  linked (bolt group or weld, skipped by default) / unchecked.
+- `tekla_export_reference_objects_file` says on how many objects the IFC file fills `ObjectType`.
 - `tekla_clearance` takes `raysAcross` (rays across the width of A); `tekla_section_by_plane`
   returns `elapsedSeconds`.
 

@@ -307,6 +307,41 @@ public sealed partial class MockTeklaModelService
         return result;
     }
 
+    // ------------------------------------------------------------------ clashes ----
+
+    public ClashResult CheckClashes(ClashRequest request)
+    {
+        request = request ?? new ClashRequest();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        ClashPart ToClash(ModelObjectInfo o)
+        {
+            var box = MockPartBox(o);
+            return new ClashPart
+            {
+                Guid = o.Guid, Name = o.Name, Profile = o.Profile, Box = box,
+                Hits = (origin, dir, max) => ClearanceRunner.BoxHits(box, origin, dir, max),
+            };
+        }
+        var parts = MockParts().ToList();
+        var a = parts.Where(o => InFilter(request.GroupA, o)).Take(request.MaxParts).Select(ToClash).ToList();
+        var b = request.GroupB.IsEmpty ? null
+            : parts.Where(o => InFilter(request.GroupB, o)).Take(request.MaxParts).Select(ToClash).ToList();
+        var result = ClashRunner.Run(a, b, request, (x, y) => MockLink(x.Guid, y.Guid));
+        result.Backend = BackendName;
+        result.Source = "mock-box";
+        result.Warnings.Add("Mock: parts are boxes around their axis, so depths are approximate.");
+        result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
+        return result;
+    }
+
+    private string? MockLink(string a, string b)
+    {
+        var group = BoltGroups().FirstOrDefault(g => g.Parts.Any(p => Eq(p, a)) && g.Parts.Any(p => Eq(p, b)));
+        if (group != null) return "bolt group " + group.Guid;
+        var weld = Welds().FirstOrDefault(w => (Eq(w.Main, a) && Eq(w.Secondary, b)) || (Eq(w.Main, b) && Eq(w.Secondary, a)));
+        return weld != null ? "weld " + weld.Guid : null;
+    }
+
     // ------------------------------------------------------------------ bolts ----
 
     public BoltCreateResult CreateBoltGroup(BoltGroupSpec spec, bool apply)

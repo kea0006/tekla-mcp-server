@@ -30,6 +30,9 @@ public sealed class IfcEntityIndex
     public int Rejected { get; private set; }
     public bool Truncated { get; private set; }
 
+    /// <summary>Objects whose IfcObject.ObjectType the file fills (not $, not empty).</summary>
+    public int ObjectTypesFilled { get; private set; }
+
     public IEnumerable<string> Guids => _byGuid.Keys;
 
     public bool TryGet(string? guid, out Entry entry)
@@ -117,6 +120,7 @@ public sealed class IfcEntityIndex
         string? objectType = null;
         if (pos < statement.Length && statement[pos - 1] == ',' && SkipArgument(statement, ref pos)) // description
             objectType = ReadString(statement, ref pos);
+        if (!string.IsNullOrWhiteSpace(objectType)) ObjectTypesFilled++;
         _byGuid[guid] = new Entry { Entity = entity, Name = name, ObjectType = objectType };
     }
 
