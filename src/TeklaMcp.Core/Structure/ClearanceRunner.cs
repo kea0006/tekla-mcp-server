@@ -74,23 +74,30 @@ public static class ClearanceRunner
     }
 
     /// <summary>
-    /// Ray origins for one centerline sample: the sample itself plus points spread across A's width
-    /// (perpendicular to the centerline and to the direction), each moved BACK along the direction
-    /// until it is behind A's box. The axis of a channel laid flat runs in the void between its
-    /// flanges; a ray from the axis alone measured from the axis, not from the flange tips (kea.8:
-    /// 63 mm instead of ~30).
+    /// Ray origins for one centerline sample: the sample itself plus points spread across A's REAL
+    /// width (perpendicular to the centerline and to the direction), edges included at
+    /// <see cref="EdgeInsetMm"/> inside the section, each moved BACK along the direction until it is
+    /// behind A's box. The width is measured on A itself with lateral lines through the station
+    /// (<see cref="SectionSpan"/>), not taken from A's box: a box is axis-aligned, so on a part that
+    /// is not parallel to X or Y it is wider than the section and the edge rays fell beside the
+    /// flanges (kea.9: 88 mm from the web of a channel laid flat instead of ~30 mm from its flanges).
     /// </summary>
     private static IEnumerable<(Point3D Start, double Back)> RayOrigins(RayPart a, Point3D sample, Point3D tangent, Point3D dir, int across)
     {
         var back = 0.0;
         var lateral = Vec.Unit(Vec.Cross(dir, tangent));
-        double lo = 0, hi = 0;
+        double lo = 0, hi = 0, dlo = 0, dhi = 0;
+        var reach = 0.0;
         if (a.Box != null)
         {
             foreach (var c in Corners(a.Box))
             {
                 var d = Vec.Sub(c, sample);
-                back = Math.Max(back, -Vec.Dot(d, dir));
+                var along = Vec.Dot(d, dir);
+                back = Math.Max(back, -along);
+                dlo = Math.Min(dlo, along);
+                dhi = Math.Max(dhi, along);
+                reach = Math.Max(reach, Vec.Distance(c, sample));
                 if (lateral != null)
                 {
                     var l = Vec.Dot(d, lateral);
@@ -100,15 +107,52 @@ public static class ClearanceRunner
             }
         }
         back += 10;
+        if (lateral != null && reach > 0)
+        {
+            var span = SectionSpan(a, sample, lateral, dir, dlo, dhi, reach + 10);
+            if (span != null) { lo = span.Value.Lo; hi = span.Value.Hi; }
+        }
         var offsets = new List<double> { 0 };
         if (lateral != null && across > 1 && hi - lo > 1)
+        {
+            var inset = Math.Min(EdgeInsetMm, (hi - lo) / 4);
             for (var i = 0; i < across; i++)
-                offsets.Add(lo + 0.5 + (hi - lo - 1) * i / (across - 1));
+                offsets.Add(lo + inset + (hi - lo - 2 * inset) * i / (across - 1));
+        }
         foreach (var o in offsets)
         {
             var p = lateral != null ? Vec.Add(sample, Vec.Scale(lateral, o)) : sample;
             yield return (Vec.Sub(p, Vec.Scale(dir, back)), back);
         }
+    }
+
+    /// <summary>How far inside the section's edges the edge rays run (Kamel: ±(width/2 − 3)).</summary>
+    public const double EdgeInsetMm = 3;
+
+    /// <summary>
+    /// A's extent along <paramref name="lateral"/> at this station, from where lateral lines through
+    /// the station (at the axis and at a quarter and three quarters of A's depth along the ray
+    /// direction) cross A. Null when no line crosses A.
+    /// </summary>
+    private static (double Lo, double Hi)? SectionSpan(RayPart a, Point3D sample, Point3D lateral, Point3D dir,
+        double dlo, double dhi, double reach)
+    {
+        double? lo = null, hi = null;
+        foreach (var along in new[] { 0, dlo + (dhi - dlo) * 0.25, dlo + (dhi - dlo) * 0.75 })
+        {
+            var start = Vec.Sub(Vec.Add(sample, Vec.Scale(dir, along)), Vec.Scale(lateral, reach));
+            IReadOnlyList<double> hits;
+            try { hits = a.Hits(start, lateral, 2 * reach); }
+            catch { continue; }
+            foreach (var t in hits)
+            {
+                if (t < -1e-6 || t > 2 * reach + 1e-6) continue;
+                var l = t - reach;
+                lo = lo == null ? l : Math.Min(lo.Value, l);
+                hi = hi == null ? l : Math.Max(hi.Value, l);
+            }
+        }
+        return lo != null && hi != null && hi.Value - lo.Value > 1 ? (lo.Value, hi.Value) : ((double, double)?)null;
     }
 
     /// <summary>

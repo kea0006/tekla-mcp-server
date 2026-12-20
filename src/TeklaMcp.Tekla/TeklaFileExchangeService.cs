@@ -385,6 +385,29 @@ public sealed partial class TeklaModelService
         public Dictionary<string, IfcEntityIndex.Entry> ByTeklaGuid = new Dictionary<string, IfcEntityIndex.Entry>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> ExternalByTeklaGuid = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public string Note = "";
+
+        /// <summary>Set when the link is per object (own GUID or a report property): rows resolve through it.</summary>
+        public IfcEntityIndex? Index;
+        public bool ObjectGuidLink;
+        public string? Property;
+
+        public bool TryResolve(string teklaGuid, Hashtable values, out IfcEntityIndex.Entry entry, out string globalId)
+        {
+            entry = null!;
+            globalId = "";
+            if (ByTeklaGuid.TryGetValue(teklaGuid, out entry!))
+            {
+                ExternalByTeklaGuid.TryGetValue(teklaGuid, out globalId!);
+                globalId = globalId ?? "";
+                return true;
+            }
+            if (Index == null) return false;
+            var candidate = ObjectGuidLink ? IfcGuid.ToGlobalId(teklaGuid)
+                : Property != null ? IfcGuid.ToGlobalId(values[Property] as string) : null;
+            if (candidate == null || !Index.TryGet(candidate, out entry!)) return false;
+            globalId = candidate;
+            return true;
+        }
     }
 
     /// <summary>IFC lookups per reference model and file version, so paging does not reread a 700 MB file.</summary>
@@ -450,7 +473,9 @@ public sealed partial class TeklaModelService
                 {
                     // TODO(windows): one GetAllReportProperties call per object (the field script read
                     // BOUNDING_BOX_* on 14 963 objects in 5.1 s with single calls).
-                    reference.GetAllReportProperties(new ArrayList { "NAME" }, BoxNames, new ArrayList(), ref values);
+                    var strings = new ArrayList { "NAME" };
+                    if (lookup.Property != null) strings.Add(lookup.Property);
+                    reference.GetAllReportProperties(strings, BoxNames, new ArrayList(), ref values);
                 }
                 catch (Exception ex)
                 {
@@ -470,13 +495,13 @@ public sealed partial class TeklaModelService
                 {
                     noBox++;
                 }
-                if (lookup.ByTeklaGuid.TryGetValue(info.Guid, out var entry))
+                if (lookup.TryResolve(info.Guid, values, out var entry, out var external))
                 {
                     info.Entity = entry.Entity;
                     info.Name = entry.Name ?? "";
                     info.ObjectType = entry.ObjectType ?? "";
+                    info.ExternalGuid = external;
                 }
-                if (lookup.ExternalByTeklaGuid.TryGetValue(info.Guid, out var external)) info.ExternalGuid = external;
                 // NAME on a reference object can be the reference model's FILE (field report kea.8): never a name.
                 if (string.IsNullOrWhiteSpace(info.Name) && values["NAME"] is string reportName && !LooksLikeFile(reportName))
                     info.Name = reportName;
@@ -528,26 +553,175 @@ public sealed partial class TeklaModelService
         }
         var readSeconds = Math.Round(clock.Elapsed.TotalSeconds, 1);
 
-        // Tekla's batch call refuses the WHOLE batch when one GUID is not to its liking
-        // ("ArgumentException: Invalid identifier", field report kea.8). Ask in chunks and split a
-        // refused chunk in two until the offending GUIDs are isolated and left out.
+        // How does Tekla link its objects to the file's GlobalIds? kea.9 assumed the batch call
+        // answers in request order with 22-character GlobalIds, and live it "did not line up".
+        // Probe 20 objects first (own GUID, report properties, one-by-one and batch lookups in
+        // each GUID form), then map the whole file only through a link most of the sample agreed on.
         var externals = index.Guids.ToList();
-        var refused = new List<string>();
-        var errors = new List<string>();
-        var checkedAlignment = false;
-        var aligned = true;
+        var probe = ProbeIfcLink(referenceModel, index, externals);
+        var link = probe.Choose();
+        var name = System.IO.Path.GetFileName(file);
+        var header = "IFC type/name from " + name + " (" + index.Count + " IFC objects read in " + readSeconds + " s" +
+                     (index.Rejected > 0 ? ", " + index.Rejected + " malformed GlobalId(s) skipped" : "") + ")";
+        if (link == null)
+        {
+            lookup.Note = header + ": no link between Tekla's reference objects and the file's GlobalIds was found on a sample, " +
+                          "types and names left empty — " + probe.Describe() +
+                          " Send this message back: it says which identifiers were tried.";
+        }
+        else if (link.Value.Kind == IfcLinkProbe.ObjectGuid || link.Value.Kind == IfcLinkProbe.Property)
+        {
+            lookup.Index = index;
+            lookup.ObjectGuidLink = link.Value.Kind == IfcLinkProbe.ObjectGuid;
+            lookup.Property = link.Value.Kind == IfcLinkProbe.Property ? link.Value.Argument : null;
+            lookup.Note = header + ", linked by " + (lookup.ObjectGuidLink ? "the object's own GUID" : "report property " + lookup.Property) +
+                          " (" + Math.Round(clock.Elapsed.TotalSeconds, 1) + " s; cached for later pages) — " + probe.Describe();
+        }
+        else
+        {
+            var refused = new List<string>();
+            var errors = new List<string>();
+            var form = link.Value.Argument;
+            if (link.Value.Kind == IfcLinkProbe.Batch) MapInBatches(referenceModel, index, externals, form, lookup, refused, errors);
+            else MapOneByOne(referenceModel, index, externals, form, lookup, errors, out var stopped, maxSeconds: 40);
+            lookup.Note = header + ", " + lookup.ByTeklaGuid.Count + " matched in Tekla by " + link.Value.Kind + " lookup with " + form +
+                          " GUIDs (" + Math.Round(clock.Elapsed.TotalSeconds, 1) + " s in all; cached for later pages)." +
+                          (refused.Count > 0 ? " Tekla refused " + refused.Count + " GlobalId(s)." : "") +
+                          (errors.Count > 0 ? " " + string.Join("; ", errors.Take(3)) + "." : "") + " " + probe.Describe();
+        }
+        lock (IfcLookups) IfcLookups[key] = lookup;
+        return lookup;
+    }
+
+    /// <summary>Probe sizes: Kamel asked for 20 objects before anything is generalized.</summary>
+    private const int ProbeSize = 20;
+
+    private static readonly string[] GuidReportNames =
+    {
+        "EXTERNAL.GUID", "IFC_GUID", "EXTERNAL_GUID", "GLOBALID", "IFC_GLOBALID", "GUID",
+    };
+
+    // TODO(windows): every probe call is unverified live (kea.10); the probe only reads.
+    private static IfcLinkProbe ProbeIfcLink(TSM.ReferenceModel referenceModel, IfcEntityIndex index, List<string> externals)
+    {
+        var probe = new IfcLinkProbe();
+
+        // Tekla side: 20 objects spread over the first 400 children.
+        var children = new List<TSM.ReferenceModelObject>();
+        try
+        {
+            var en = referenceModel.GetChildren();
+            while (children.Count < 400 && en.MoveNext())
+                if (en.Current is TSM.ReferenceModelObject child) children.Add(child);
+        }
+        catch (Exception ex)
+        {
+            probe.Errors.Add("children: " + ErrorText.Flatten(ex));
+        }
+        var sample = IfcLinkProbe.Spread(children, ProbeSize);
+        probe.TeklaSampled = sample.Count;
+        void Count(string candidate, string? value)
+        {
+            if (!probe.TeklaMatches.ContainsKey(candidate)) probe.TeklaMatches[candidate] = 0;
+            if (string.IsNullOrWhiteSpace(value)) return;
+            if (!probe.TeklaExamples.ContainsKey(candidate)) probe.TeklaExamples[candidate] = value!.Length > 60 ? value.Substring(0, 60) : value;
+            var id = IfcGuid.ToGlobalId(value);
+            if (id != null && index.TryGet(id, out _)) probe.TeklaMatches[candidate]++;
+        }
+        var customRead = 0;
+        foreach (var reference in sample)
+        {
+            Count(IfcLinkProbe.ObjectGuid, ModelGuid(reference));
+            foreach (var property in GuidReportNames)
+            {
+                var value = "";
+                try { if (!reference.GetReportProperty(property, ref value)) value = ""; }
+                catch { value = ""; }
+                Count(property, value);
+            }
+            if (customRead < 5)
+            {
+                customRead++;
+                try
+                {
+                    foreach (var pair in ReadCustomAttributeRows(reference.Identifier.ID) ?? new List<KeyValuePair<string, string>>())
+                        if (IfcGuid.ToGlobalId(pair.Value) != null) Count(IfcLinkProbe.CustomPrefix + pair.Key, pair.Value);
+                }
+                catch (Exception ex)
+                {
+                    if (probe.Errors.Count < 3) probe.Errors.Add("custom attributes: " + ErrorText.Flatten(ex));
+                }
+            }
+        }
+
+        // File side: 20 GlobalIds spread over the file, looked up one by one and as a batch in each form.
+        var fileSample = IfcLinkProbe.Spread(externals, ProbeSize);
+        probe.FileSampled = fileSample.Count;
+        foreach (var form in IfcLinkProbe.Forms)
+        {
+            var asked = fileSample.Select(g => IfcLinkProbe.InForm(g, form)).ToList();
+            var direct = new string?[asked.Count];
+            var hits = 0;
+            for (var i = 0; i < asked.Count; i++)
+            {
+                try
+                {
+                    var found = referenceModel.GetReferenceModelObjectByExternalGuid(asked[i]);
+                    if (found != null && found.Identifier.ID > 0)
+                    {
+                        direct[i] = ModelGuid(found);
+                        hits++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (probe.Errors.Count < 3) probe.Errors.Add(form + " one by one: " + ErrorText.Flatten(ex));
+                }
+            }
+            probe.DirectHits[form] = hits;
+            try
+            {
+                var mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(asked) ?? new List<string>();
+                var agree = 0;
+                var checkedCount = 0;
+                for (var i = 0; i < direct.Length; i++)
+                {
+                    if (string.IsNullOrEmpty(direct[i])) continue;
+                    checkedCount++;
+                    if (i < mapped.Count && string.Equals(Clean(mapped[i]), direct[i], StringComparison.OrdinalIgnoreCase)) agree++;
+                }
+                probe.BatchAligned[form] = mapped.Count == asked.Count && checkedCount > 0 && agree == checkedCount;
+                probe.BatchNotes[form] = mapped.Count + " answer(s) for " + asked.Count + ", " + agree + "/" + checkedCount + " in order";
+            }
+            catch (Exception ex)
+            {
+                probe.BatchAligned[form] = false;
+                probe.BatchNotes[form] = "refused (" + ErrorText.Flatten(ex) + ")";
+            }
+        }
+        return probe;
+    }
+
+    private static string Clean(string? guid) => (guid ?? "").Trim().Trim('{', '}');
+
+    /// <summary>
+    /// The batch call in chunks of 1000. It refuses the WHOLE chunk when one GUID is not to its liking
+    /// ("Invalid identifier", kea.8), so a refused chunk is split until the offending GUIDs are isolated.
+    /// </summary>
+    private static void MapInBatches(TSM.ReferenceModel referenceModel, IfcEntityIndex index, List<string> externals, string form,
+        IfcLookup lookup, List<string> refused, List<string> errors)
+    {
         var pending = new Stack<List<string>>();
         for (var i = externals.Count == 0 ? -1 : (externals.Count - 1) / 1000 * 1000; i >= 0; i -= 1000)
             pending.Push(externals.Skip(i).Take(1000).ToList());
-        while (pending.Count > 0 && aligned)
+        while (pending.Count > 0)
         {
             var chunk = pending.Pop();
             if (chunk.Count == 0) continue;
-            List<string>? mapped = null;
+            List<string>? mapped;
             try
             {
-                // TODO(windows): the order of the answer is assumed to follow the request; checked on samples.
-                mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(chunk);
+                mapped = referenceModel.GetReferenceModelObjectGuidsByExternalGuids(chunk.Select(g => IfcLinkProbe.InForm(g, form)).ToList());
             }
             catch (Exception ex)
             {
@@ -557,67 +731,55 @@ public sealed partial class TeklaModelService
                     if (errors.Count < 3) errors.Add(chunk[0] + ": " + ErrorText.Flatten(ex));
                     continue;
                 }
-                var half = chunk.Count / 2;
-                pending.Push(chunk.Skip(half).ToList());
-                pending.Push(chunk.Take(half).ToList());
+                pending.Push(chunk.Skip(chunk.Count / 2).ToList());
+                pending.Push(chunk.Take(chunk.Count / 2).ToList());
                 continue;
             }
             if (mapped == null || mapped.Count != chunk.Count)
             {
-                aligned = false;
-                break;
-            }
-            if (!checkedAlignment)
-            {
-                var agree = SamplesAgree(referenceModel, chunk, mapped);
-                if (agree == false) { aligned = false; break; }
-                if (agree == true) checkedAlignment = true;
+                // The sample lined up but this chunk does not: never guess an order, leave it out.
+                if (errors.Count < 3) errors.Add("a chunk of " + chunk.Count + " got " + (mapped?.Count ?? 0) + " answers and was left out");
+                continue;
             }
             for (var i = 0; i < chunk.Count; i++)
             {
                 if (string.IsNullOrWhiteSpace(mapped[i]) || !index.TryGet(chunk[i], out var entry)) continue;
-                var teklaGuid = mapped[i].Trim().Trim('{', '}');
-                lookup.ByTeklaGuid[teklaGuid] = entry;
-                lookup.ExternalByTeklaGuid[teklaGuid] = chunk[i];
+                lookup.ByTeklaGuid[Clean(mapped[i])] = entry;
+                lookup.ExternalByTeklaGuid[Clean(mapped[i])] = chunk[i];
             }
         }
-
-        if (!aligned)
-        {
-            lookup.ByTeklaGuid.Clear();
-            lookup.ExternalByTeklaGuid.Clear();
-            lookup.Note = "IFC type/name: Tekla's external-GUID mapping did not line up with " + System.IO.Path.GetFileName(file) +
-                          " — types and names left empty. details=true reads them per object (slow).";
-        }
-        else
-        {
-            lookup.Note = "IFC type/name read from " + System.IO.Path.GetFileName(file) + " (" + index.Count + " IFC objects in " +
-                          readSeconds + " s, " + lookup.ByTeklaGuid.Count + " matched in Tekla, " +
-                          Math.Round(clock.Elapsed.TotalSeconds, 1) + " s in all; cached for later pages)." +
-                          (index.Rejected > 0 ? " " + index.Rejected + " statement(s) with a malformed GlobalId skipped." : "") +
-                          (refused.Count > 0 ? " Tekla refused " + refused.Count + " GlobalId(s), left without type: " +
-                                               string.Join("; ", errors) + "." : "") +
-                          (checkedAlignment ? "" : " Order not confirmed on samples.");
-        }
-        lock (IfcLookups) IfcLookups[key] = lookup;
-        return lookup;
     }
 
-    /// <summary>true = samples agree, false = a sample disagrees, null = nothing could be checked.</summary>
-    private static bool? SamplesAgree(TSM.ReferenceModel referenceModel, List<string> externals, List<string> mapped)
+    /// <summary>One lookup per GlobalId, under a time budget (the client gives up after ~60 s).</summary>
+    private static void MapOneByOne(TSM.ReferenceModel referenceModel, IfcEntityIndex index, List<string> externals, string form,
+        IfcLookup lookup, List<string> errors, out bool stopped, double maxSeconds)
     {
-        var checkedCount = 0;
-        for (var i = 0; i < externals.Count && checkedCount < 3; i += Math.Max(1, externals.Count / 3))
+        stopped = false;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var done = 0;
+        foreach (var globalId in externals)
         {
-            if (string.IsNullOrWhiteSpace(mapped[i])) continue;
-            TSM.ReferenceModelObject? direct = null;
-            try { direct = referenceModel.GetReferenceModelObjectByExternalGuid(externals[i]); }
-            catch { continue; }
-            if (direct == null) continue;
-            if (!string.Equals(ModelGuid(direct), mapped[i].Trim().Trim('{', '}'), StringComparison.OrdinalIgnoreCase)) return false;
-            checkedCount++;
+            if (clock.Elapsed.TotalSeconds > maxSeconds)
+            {
+                stopped = true;
+                errors.Add("stopped after " + done + " of " + externals.Count + " GlobalIds (" + maxSeconds + " s budget); the rest have no type");
+                break;
+            }
+            done++;
+            try
+            {
+                var found = referenceModel.GetReferenceModelObjectByExternalGuid(IfcLinkProbe.InForm(globalId, form));
+                if (found == null || found.Identifier.ID <= 0 || !index.TryGet(globalId, out var entry)) continue;
+                var guid = ModelGuid(found);
+                if (guid.Length == 0) continue;
+                lookup.ByTeklaGuid[guid] = entry;
+                lookup.ExternalByTeklaGuid[guid] = globalId;
+            }
+            catch (Exception ex)
+            {
+                if (errors.Count < 3) errors.Add(globalId + ": " + ErrorText.Flatten(ex));
+            }
         }
-        return checkedCount > 0 ? true : (bool?)null;
     }
 
     /// <summary>

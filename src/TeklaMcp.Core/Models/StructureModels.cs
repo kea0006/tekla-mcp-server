@@ -219,7 +219,7 @@ public sealed class ClearanceRequest
     /// <summary>Rays longer than this find nothing (mm).</summary>
     public double MaxDistanceMm { get; set; } = 20000;
     public int MaxSamples { get; set; } = 5000;
-    /// <summary>Rays spread across A's width at each sample (plus one on the axis); the gap starts at A's last exit.</summary>
+    /// <summary>Rays spread across A's real width (measured on A at each sample, edges 3 mm inside) plus one on the axis; the gap starts at A's last exit.</summary>
     public int RaysAcross { get; set; } = 5;
     public int MaxPartsA { get; set; } = 200;
     public int MaxPartsB { get; set; } = 3000;

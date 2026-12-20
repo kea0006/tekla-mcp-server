@@ -276,6 +276,37 @@ public class StructureToolsTests : IDisposable
     }
 
     [Fact]
+    public void Clearance_of_a_flat_channel_skewed_in_plan_uses_its_real_width_not_its_box()
+    {
+        // kea.9 field report: the same channel laid flat, but at 45° in plan. Its axis-aligned box is
+        // far wider than its section, so rays spread across the BOX fell beside the flanges and only
+        // the axis ray (through the web) found B: 80 here, 88 mm live instead of ~30.
+        var c = Math.Sqrt(0.5);
+        var u = new Point3D(c, c, 0);
+        var v = new Point3D(-c, c, 0);
+        Point3D Local(Point3D p) => new Point3D(p.X * u.X + p.Y * u.Y, p.X * v.X + p.Y * v.Y, p.Z);
+        var parts = new[]
+        {
+            Box(0, -50, 0, 1000, 50, 10), Box(0, -50, 0, 1000, -40, 60), Box(0, 40, 0, 1000, 50, 60),
+        };
+        var corners = new[] { new Point3D(0, -50, 0), new Point3D(0, 50, 0), new Point3D(1000, -50, 0), new Point3D(1000, 50, 0) }
+            .Select(p => new Point3D(p.X * u.X + p.Y * v.X, p.X * u.Y + p.Y * v.Y, 0)).ToList();
+        var channel = new RayPart
+        {
+            Guid = "U", Name = "U",
+            Box = Box(corners.Min(p => p.X), corners.Min(p => p.Y), 0, corners.Max(p => p.X), corners.Max(p => p.Y), 60),
+            Centerline = { new Point3D(0, 0, 30), new Point3D(1000 * c, 1000 * c, 30) },
+            Hits = (o, d, m) => parts.SelectMany(b => ClearanceRunner.BoxHits(b, Local(o), Local(d), m)).ToList(),
+        };
+        var plate = new RayPart { Guid = "P", Name = "PLATE", Box = Box(-2000, -2000, 90, 2000, 2000, 100) };
+        plate.Hits = (o, d, m) => ClearanceRunner.BoxHits(plate.Box!, o, d, m);
+
+        var result = ClearanceRunner.Run(new[] { channel }, new[] { plate }, new ClearanceRequest { StepMm = 250 });
+        Assert.Equal(30, result.Minimum!.ClearanceMm, 1);
+        Assert.Equal(60, result.Minimum.FromPoint.Z, 1);
+    }
+
+    [Fact]
     public void Bolts_joining_two_parts_pass_when_each_bolt_is_in_one_of_them()
     {
         var boxes = new Dictionary<string, Box3D>

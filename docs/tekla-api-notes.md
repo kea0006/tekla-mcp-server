@@ -750,6 +750,17 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   chunks of 1000 and a refused chunk is bisected down to single GUIDs, which are reported. The NAME
   report property can hold the IFC file path: it is ignored when it looks like a path.
 
+- **Reference ↔ IFC link probe (kea.10)** — on the field IFC the batch mapping did not line up
+  (count or order differed from the request; the GUID form it expects is not documented). Tekla has
+  `ModelInternal.Operation.ConvertIfcGuidToTsGuid` ("IFC guid (short)" ⇄ "TS guid (long)"), so the
+  GlobalId may be expected in either form. `ProbeIfcLink` tries, on 20 objects and 20 GlobalIds: the
+  object's own GUID compressed (`Core/Ifc/IfcGuid`, checked against IfcOpenShell), report properties
+  `EXTERNAL.GUID`, `IFC_GUID`, `EXTERNAL_GUID`, `GLOBALID`, `IFC_GLOBALID`, `GUID`, the custom
+  attributes of 5 objects (reported only), and `GetReferenceModelObjectByExternalGuid` /
+  `GetReferenceModelObjectGuidsByExternalGuids` with the GlobalId as `ifc`, `guid`, `GUID`, `{guid}`.
+  The cheapest link with ≥ 15/20 is used; the counts go into the message either way. Which one wins
+  live is not known yet.
+
 ## Checkpoints and welds by pair (fork lot 5) — not yet verified live
 
 All of these carry `// TODO(windows):` in `TeklaCheckpointService.cs`.

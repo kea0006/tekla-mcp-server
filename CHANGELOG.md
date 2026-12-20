@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tekla_export_reference_objects_file` (kea.9 field report: "external-GUID mapping did not line
+  up", types and names empty): before mapping the file, a probe on 20 objects finds how Tekla links
+  its reference objects to the GlobalIds — the object's own GUID, a report property
+  (`EXTERNAL.GUID`, `IFC_GUID`, …), or the one-by-one and batch lookups with the GlobalId as 22
+  characters or as a GUID (lower/upper case, braces) — and maps only through a link at least 15 of
+  the 20 agreed on. The probe's counts are in the message, also when nothing matched.
+- `tekla_clearance` (kea.9 field report: 88 mm from the web of a channel laid flat instead of ~30
+  mm from its flanges): the rays across A were spread over A's axis-aligned box, which is wider
+  than the section on a part not parallel to X or Y, so the edge rays missed the flanges. The width
+  is now measured on A's solid at every sample, and the edge rays run 3 mm inside it.
 - `tekla_export_reference_objects_file` (kea.8 field report, 719 MB Archicad IFC2X3): one
   malformed GUID made Tekla refuse the whole mapping ("Invalid identifier"), so entity, external
   GUID and object type were empty and `name` held the file path. The IFC file is read as a stream,

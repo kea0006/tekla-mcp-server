@@ -166,9 +166,10 @@ public static class ModelStructureTools
         double maxDistanceMm = 20000,
         [Description("Cap on centerline samples (default 5000).")]
         int maxSamples = 5000,
-        [Description("Rays spread across each A part's width at every sample, besides the one on the axis " +
-                     "(default 5, max 15). The gap starts where the ray LAST leaves A's solid (flange tips of a " +
-                     "channel laid flat), never at the axis.")]
+        [Description("Rays spread across each A part's real width at every sample, besides the one on the axis " +
+                     "(default 5, max 15): the width is measured on A's solid at that sample, and the outer rays run " +
+                     "3 mm inside its edges. The gap starts where a ray LAST leaves A's solid (flange tips of a " +
+                     "channel laid flat), never at the axis; the minimum over all rays is kept.")]
         int raysAcross = 5)
     {
         var a = Families(groupA, "groupA");
