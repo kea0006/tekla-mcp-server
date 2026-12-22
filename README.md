@@ -11,7 +11,7 @@ assistants read, analyze and — after a preview — edit the open model and its
 [![Release](https://img.shields.io/github/v/release/tempalg1n/tekla-mcp-server?color=1F5FA8)](https://github.com/tempalg1n/tekla-mcp-server/releases)
 [![CI](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml)
 [![Tekla Structures 2021–2026](https://img.shields.io/badge/Tekla%20Structures-2021%E2%80%932026-1F5FA8)](#supported-tekla-versions)
-[![Tools](https://img.shields.io/badge/MCP%20tools-137-555)](docs/tools.md)
+[![Tools](https://img.shields.io/badge/MCP%20tools-138-555)](docs/tools.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 [Quick start](#quick-start-windows) · [What it can do](#what-it-can-do) · [Safety](#safety) ·
@@ -29,7 +29,7 @@ English · [Русский](README.ru.md)
 
 ```mermaid
 flowchart LR
-    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>137 tools"]
+    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>138 tools"]
     S -- "Tekla Open API" --> T["Tekla Structures<br/>open model and drawings"]
 ```
 
@@ -103,14 +103,14 @@ Requirements, troubleshooting and building from source: [docs/setup.md](docs/set
 
 ## Tools
 
-137 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
+138 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
 every tool description into the context. Every tool, filter and convention:
 **[docs/tools.md](docs/tools.md)**.
 
 | Toolset | Tools | What |
 |---|---:|---|
 | `core` | 4 | connection info, model summary, numbering status, `tekla_report_gap` — always on |
-| `model` | 56 | queries, properties, geometry, grids, IFC references, assemblies, catalogs, UDAs, part/connection/component writes, generators, save/open, checkpoints + balance |
+| `model` | 57 | queries, properties, geometry, grids, IFC references, assemblies, catalogs, UDAs, part/connection/component writes, generators, save/open, checkpoints + balance |
 | `analytics` | 10 | count, sum and group weights, distinct values, attribute search, UDA discovery, QA checks, selection |
 | `files` | 4 | bulk export of parts and IFC objects, UDA import and part creation from a file |
 | `drawings` | 54 | drawing list and checks, a picture of the open drawing, lifecycle and PDF, views, dimensions, marks, annotations *(experimental)* |

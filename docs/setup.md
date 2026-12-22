@@ -162,7 +162,7 @@ mode for that.
 | Toolset | Tools | What |
 |---|---|---|
 | `core` | 4 | `tekla_get_connection_info`, `tekla_get_model_summary`, `tekla_get_numbering_status`, `tekla_report_gap` — always on |
-| `model` | 56 | queries, properties, geometry, grids, reference models, assemblies, environment, UDAs, part/connection/component writes, generators, model save/open, checkpoints + balance |
+| `model` | 57 | queries, properties, geometry, grids, reference models, assemblies, environment, UDAs, part/connection/component writes, generators, model save/open, checkpoints + balance |
 | `analytics` | 10 | count / sum / group / distinct values, material breakdown, attribute search and UDA discovery, QA checks, selection, table export |
 | `files` | 4 | `tekla_export_parts_file`, `tekla_set_udas_from_file`, `tekla_create_parts_from_file`, `tekla_export_reference_objects_file` |
 | `drawings` | 54 | every drawing tool, `tekla_capture_drawing` included (about 82k characters on its own) |

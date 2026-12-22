@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **137 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **138 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 56 tools are `readOnlyHint=true`; the other 81
+approve reads without asking and ask before writes: 56 tools are `readOnlyHint=true`; the other 82
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -197,6 +197,7 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_clearance` | Free gap from group A to group B along a direction (default up): rays every `stepMm` along A's centerline, on the axis and across A's real width (`raysAcross`, edges 3 mm inside the section, gap from where a ray last leaves A); minimum gap with location and parts, plus a per-A-part summary. Live: `Solid.Intersect` on the real solids. Read-only. |
 | `tekla_check_clashes` | Clashes confirmed on the solids. Global boxes give the candidate pairs; `linked` pairs (bolt group or weld) are skipped unless `includeLinked`; pairs whose oriented boxes are apart are `clear` without a ray; the rest are crossed by grids of rays along the smaller part's own axes (`raysPerSide`, default 5), centre first, each axis stopping at `minConfirmingRays` confirming rays; a fine grid only on an axis that did not confirm while the common material found is narrower than two of its cells. `timings` gives the seconds per stage (boxes, candidates, links, solids, oriented boxes, rays). `overlap` when every axis whose rays crossed both parts confirms common material deeper than `toleranceMm` (default 1) on at least `minConfirmingRays` rays (default 2) — `depthMm` the smallest axis depth, `depthDirection` its axis; `contact` within the tolerance; `clear` otherwise. Pages in a stable order (`priority` first, then small parts): `cursor`/`nextCursor`; `skipBetween` (`material:C24*; class:…; name:…`) drops pairs where both parts match. `boxOverlapMm` keeps the rough estimate. Read-only. |
 | `tekla_create_bolt_group` | One bolt group from global bolt positions + bolt axis: the server picks the plane and spacings, reads the real positions back, corrects a uniform offset once (`correctedOffset`) and reports each bolt's deviation. Washers/nuts explicit (default: one washer and one nut, nut side). |
+| `tekla_fit_to_part` | Cut part A so its end stops against a face of part B, with a Tekla fitting: `mode='square'` (perpendicular to A's axis, placed where the first point of A's section reaches the face) or `'parallel'` (B's face moved by the gap); `gapMm` measured perpendicular to the face; curved PolyBeams use their end tangent. The face is the one A's axis (else its section) runs into. Existing fittings of that end are replaced. Preview by default; after apply: the fitting GUID, `measuredGapMm` on A's solid and `localCheck` (A against its neighbours on the solids). |
 | `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
 
 ### Checkpoints, model balance and welds by pair

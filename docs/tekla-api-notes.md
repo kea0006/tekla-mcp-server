@@ -761,6 +761,21 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   The cheapest link with ≥ 15/20 is used; the counts go into the message either way. Which one wins
   live is not known yet.
 
+## Fit to part (fork lot 7) — not yet verified live
+
+- **Fitting** — `new Fitting { Father = part, Plane = { Origin, AxisX, AxisY } }.Insert()`, the pattern
+  verified live on Tekla 2026 in `tekla_create_parts`. Tekla keeps the side of the part holding its
+  reference line. Not yet run live: a fitting on a PolyBeam end (curved rafters), and how a fitting
+  placed beyond the end lengthens the part.
+- **Replaced fittings** — `Part.GetBooleans()` → `Fitting`s whose plane origin is nearer the fitted
+  end than the other end are deleted first (`replaceEndFittings`).
+- **Geometry** — A's end and outward tangent from `GetPartCurveGeometry` (arc tangent for PolyBeams),
+  A's section from its solid vertices near the end, B's faces from `GetPartSolids` (normal + outer
+  loop); `Core/Joints/FitPlanner` picks the face A's axis (else its section) runs into.
+- **Local check** — `CheckLocalClashes`: the parts by GUID, boxes from the solids (report values may
+  lag right after a write), neighbours from `GetObjectsByBoundingBox` grown by 50 mm, then
+  `ClashRunner` with links.
+
 ## Clash check (fork lot 6) — not yet verified live
 
 - **Boxes** from the `BOUNDING_BOX_*` report values (one call per part), trusted only after they

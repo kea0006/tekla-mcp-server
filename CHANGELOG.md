@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Joint modelling (fork lot 7): `tekla_fit_to_part` — cut part A against a face of part B with a
+  fitting, square to A or parallel to the face, with a gap measured perpendicular to the face;
+  curved PolyBeams use their end tangent. Preview by default; after apply the gap is measured on A's
+  solid and A is checked against its neighbours (`CheckLocalClashes`, shared by the coming joint tools).
 - `tekla_capture_view` in one call: `box` (frame a global box), `hide` / `color` (part families by
   name or class, `*` wildcard, per-family counts in `families`), `clipPlane`, `activateView`
   (bring a covered view forward, re-activate the previous one afterwards) and `temporaryView`

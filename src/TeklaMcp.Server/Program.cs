@@ -133,6 +133,8 @@ const string serverInstructions =
     "when nextCursor is set, call again with cursor=nextCursor; skipBetween='material:…' skips e.g. wood against wood). tekla_place_reference_model runs " +
     "in the background: while state='running', poll tekla_get_reference_model_job — never call it " +
     "again, that would insert the file twice.\n\n" +
+    "JOINTS: tekla_fit_to_part cuts a part against a face of another (square or parallel, gap in mm); " +
+    "preview first, then apply, and read localCheck in the answer (clashes of the cut part with its neighbours).\n\n" +
     "WAY BACK: before a risky change, tekla_create_checkpoint (saved copy of the model folder); " +
     "tekla_restore_checkpoint puts the model back (close, copy, reopen). tekla_run_csharp returns " +
     "balanceDelta (parts, bolt groups, welds, weight) for mutating runs — read it. To remove welds " +

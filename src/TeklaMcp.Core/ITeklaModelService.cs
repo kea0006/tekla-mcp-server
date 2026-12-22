@@ -385,6 +385,20 @@ public interface ITeklaModelService
     ClashResult CheckClashes(ClashRequest request);
 
     /// <summary>
+    /// Clash check of the given parts against every part whose box meets theirs grown by MarginMm (lot 7: the
+    /// answer of the joint tools after apply). Same classification as <see cref="CheckClashes"/>; GUIDs not
+    /// found are listed in the warnings. Reads only.
+    /// </summary>
+    ClashResult CheckLocalClashes(LocalClashRequest request);
+
+    /// <summary>
+    /// Fit one end of a part to a plane with a Tekla fitting (lot 7, tekla_fit_to_part). Existing fittings
+    /// nearer that end than the other end are deleted first when ReplaceEndFittings. Preview unless apply;
+    /// the fitting is tagged MCP_ORIGIN; CreatedGuids holds it. Throws when the part is not found.
+    /// </summary>
+    WriteResult FitPartEnd(FitPartEndSpec spec, bool apply);
+
+    /// <summary>
     /// Create a bolt group whose bolts land on the given global positions (lot 3d), read the real
     /// positions back and compare. Preview unless apply.
     /// </summary>

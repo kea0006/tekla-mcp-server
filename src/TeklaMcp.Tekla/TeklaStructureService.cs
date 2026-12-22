@@ -414,118 +414,23 @@ public sealed partial class TeklaModelService
         {
             var a = new List<ClashPart>();
             var b = new List<ClashPart>();
-            var parts = new Dictionary<string, TSM.Part>(StringComparer.OrdinalIgnoreCase);
-            var solids = new Dictionary<string, TSM.Solid?>(StringComparer.OrdinalIgnoreCase);
-            var warnings = new List<string>();
-            var solidBoxes = 0;
-            var useReportBox = true;
-            var reportChecks = 0;
+            var source = new ClashSource();
             var self = request.GroupB.IsEmpty;
-            var solidClock = new Stopwatch();
-            var solidsRead = 0;
             foreach (var mo in EnumerateParts(model))
             {
                 if (!(mo is TSM.Part part)) continue;
                 var inA = InPartFilter(request.GroupA, part) && a.Count < request.MaxParts;
                 var inB = !self && InPartFilter(request.GroupB, part) && b.Count < request.MaxParts;
                 if (!inA && !inB) continue;
-                var guid = ModelGuid(part);
-                // Fast filter on the report box (one call); the solid only for pairs whose boxes meet.
-                var box = useReportBox ? ReportBox(part) : null;
-                if (box != null && reportChecks < 3)
-                {
-                    // The report box is trusted only after it matched the solid's box on the first parts.
-                    reportChecks++;
-                    var solidBox = SolidBox(part, out var checkedSolid);
-                    solids[guid] = checkedSolid;
-                    if (solidBox != null && (Vec.Distance(solidBox.Min, box.Min) > 5 || Vec.Distance(solidBox.Max, box.Max) > 5))
-                    {
-                        useReportBox = false;
-                        warnings.Add("BOUNDING_BOX_* report values differ from the solid's box (" + part.Name +
-                                     "): boxes are taken from the solids (slower).");
-                        box = solidBox;
-                    }
-                }
-                if (box == null)
-                {
-                    box = SolidBox(part, out var solid);
-                    if (box == null) continue;
-                    solids[guid] = solid;
-                    if (useReportBox) solidBoxes++;
-                }
-                parts[guid] = part;
-                TSM.Solid? SolidOf()
-                {
-                    if (!solids.TryGetValue(guid, out var known))
-                    {
-                        solidClock.Start();
-                        try { SolidBox(part, out known); }
-                        finally { solidClock.Stop(); }
-                        solidsRead++;
-                        solids[guid] = known;
-                    }
-                    return known;
-                }
-                var clash = new ClashPart
-                {
-                    Guid = guid, Name = part.Name ?? "", Profile = part.Profile?.ProfileString ?? "", Box = box,
-                    Material = part.Material?.MaterialString ?? "", Class = part.Class ?? "",
-                    // Read only for parts of a box-overlap pair: the solid is needed for the rays anyway.
-                    Oriented = () => OrientedBox(part, SolidOf()),
-                    Hits = (origin, dir, max) =>
-                    {
-                        var solid = SolidOf();
-                        if (solid == null) throw new InvalidOperationException("no solid");
-                        var list = new List<double>();
-                        // TODO(windows): Solid.Intersect(LineSegment), as in tekla_clearance (verified live there).
-                        foreach (var hit in solid.Intersect(new TSG.LineSegment(ToPoint(origin), ToPoint(Vec.Add(origin, Vec.Scale(dir, max))))) ?? new ArrayList())
-                            if (hit is TSG.Point point) list.Add(Vec.Dot(Vec.Sub(ToPoint3D(point), origin), dir));
-                        return list;
-                    },
-                };
+                var clash = source.Make(part);
+                if (clash == null) continue;
                 if (inA) a.Add(clash);
                 if (inB) b.Add(clash);
             }
-
             var boxesSeconds = clock.Elapsed.TotalSeconds;
-            var links = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, string> LinksOf(string guid)
-            {
-                if (links.TryGetValue(guid, out var known)) return known;
-                var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var part = parts[guid];
-                // TODO(windows): GetBolts/GetWelds per part, only for parts of a box-overlap pair.
-                foreach (var bolt in Drain(part.GetBolts()).OfType<TSM.BoltGroup>())
-                {
-                    var name = "bolt group " + ModelGuid(bolt);
-                    foreach (var other in new[] { bolt.PartToBoltTo, bolt.PartToBeBolted }
-                                 .Concat((bolt.GetOtherPartsToBolt() ?? new ArrayList()).OfType<TSM.Part>()))
-                        if (other != null) found[ModelGuid(other)] = name;
-                }
-                foreach (var weld in Drain(part.GetWelds()).OfType<TSM.BaseWeld>())
-                {
-                    var name = "weld " + ModelGuid(weld);
-                    foreach (var other in new[] { weld.MainObject, weld.SecondaryObject })
-                        if (other != null && !found.ContainsKey(ModelGuid(other))) found[ModelGuid(other)] = name;
-                }
-                found.Remove(guid);
-                links[guid] = found;
-                return found;
-            }
 
-            var result = ClashRunner.Run(a, self ? null : b, request,
-                (x, y) => LinksOf(x.Guid).TryGetValue(y.Guid, out var link) ? link : null);
-            result.Warnings.InsertRange(0, warnings);
-            // Solid reads happen inside the oriented-box stage (first use of a part) or, rarely, the ray stage.
-            var t = result.Timings;
-            t.BoxesSeconds = Math.Round(boxesSeconds, 2);
-            t.SolidsSeconds = Math.Round(solidClock.Elapsed.TotalSeconds, 2);
-            t.SolidsRead = solidsRead;
-            var inOriented = Math.Min(t.SolidsSeconds, t.OrientedBoxesSeconds);
-            t.OrientedBoxesSeconds = Math.Round(t.OrientedBoxesSeconds - inOriented, 2);
-            t.RaysSeconds = Math.Round(Math.Max(0, t.RaysSeconds - (t.SolidsSeconds - inOriented)), 2);
-            if (solidBoxes > 0)
-                result.Warnings.Add(solidBoxes + " part(s) had no BOUNDING_BOX_* report values: their box came from the solid.");
+            var result = ClashRunner.Run(a, self ? null : b, request, source.Link);
+            source.Finish(result, boxesSeconds);
             if (a.Count >= request.MaxParts || b.Count >= request.MaxParts)
             {
                 result.Truncated = true;

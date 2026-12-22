@@ -31,8 +31,11 @@ public sealed partial class MockTeklaModelService
 
             solid.Found = true;
             solid.PartType = part.Type;
-            solid.AabbMin = new Point3D(part.MinX.Value, part.MinY.Value, part.MinZ.Value);
-            solid.AabbMax = new Point3D(part.MaxX.Value, part.MaxY.Value, part.MaxZ.Value);
+            // Same box as the structure and joint tools (axis grown by half a profile), so a fitted end shows.
+            var box = StartOf(part) != null && EndOf(part) != null ? MockPartBox(part)
+                : new Box3D(new Point3D(part.MinX.Value, part.MinY.Value, part.MinZ.Value), new Point3D(part.MaxX.Value, part.MaxY.Value, part.MaxZ.Value));
+            solid.AabbMin = box.Min;
+            solid.AabbMax = box.Max;
 
             var builder = new SolidBuilder(request.MaxFaces, request.MaxPoints);
             foreach (var (normal, loop) in SolidMath.BoxFaces(solid.AabbMin, solid.AabbMax))
