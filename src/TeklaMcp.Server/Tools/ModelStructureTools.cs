@@ -195,49 +195,72 @@ public static class ModelStructureTools
 
     [McpServerTool(Name = "tekla_check_clashes", ReadOnly = true, OpenWorld = false)]
     [Description(
-        "Check clashes between parts, each one confirmed on the real solids. The parts' boxes are the fast first " +
-        "filter; every pair whose boxes meet is then crossed by a grid of rays parallel to X, Y and Z (Solid.Intersect " +
-        "live) and classified: 'overlap' (steel of both parts along every axis, deeper than toleranceMm; depthMm = " +
-        "the smallest per-axis depth), 'contact' (touching within toleranceMm: a plate bearing on a flange), " +
-        "'clear' (the boxes met, the solids do not: a false alarm of the box estimate, hidden unless includeClear), " +
-        "'linked' (joined by a bolt group or a weld: not tested and hidden unless includeLinked), 'unchecked' " +
-        "(maxPairs/maxSeconds reached). Each finding keeps boxOverlapMm, the rough estimate, next to the exact " +
-        "result. Reads only. Example: groupA='name:POUTRE CINTREE', groupB='name:ARBALETRIER'.")]
+        "Check clashes between parts, each one confirmed on the real solids. Filters, cheapest first: the parts' " +
+        "global boxes give the candidate pairs; pairs joined by a bolt group or a weld are 'linked' (not tested, " +
+        "hidden unless includeLinked); pairs whose ORIENTED boxes (each part's solid bounded in its own axes) are " +
+        "apart are 'clear' without a ray; the rest are crossed by grids of rays along the three axes of the smaller " +
+        "part (Solid.Intersect live), first over the common region of the two oriented boxes, then focused on where " +
+        "common steel was found. One rule classifies every pair: 'overlap' when every axis whose rays crossed both " +
+        "parts on at least minConfirmingRays rays also shows common steel deeper than toleranceMm on at least " +
+        "minConfirmingRays rays (depthMm = the smallest of those axis depths, depthDirection its global axis); " +
+        "'contact' when they touch within toleranceMm (a plate bearing on a flange: common steel only along rays in " +
+        "the contact face — a note says so); 'clear' otherwise (hidden unless includeClear). Pairs are paged in a " +
+        "stable order (priority pairs first, then small parts before long ones): when nextCursor is set, call again " +
+        "with cursor=nextCursor and the same groups; counts are per page. Reads only. Example: groupA='name:POUTRE " +
+        "CINTREE', groupB='name:ARBALETRIER'; a whole model: groupA='name:*', skipBetween='material:C24*'.")]
     public static ClashResult CheckClashes(
         ITeklaModelService model,
         [Description("Group A, the parts to check. " + FilterSyntax)]
         string groupA,
         [Description("Group B to check A against; empty = A against itself. " + FilterSyntax)]
         string? groupB = null,
+        [Description("Skip a pair when BOTH parts match one of these: 'material:C24*; class:12; name:LITEAU' " +
+                     "(e.g. wood against wood). Skipped pairs are counted, never tested.")]
+        string? skipBetween = null,
+        [Description("Test first the pairs where at least one part matches (same syntax as skipBetween, e.g. 'material:S355*').")]
+        string? priority = null,
+        [Description("Where to resume: the nextCursor of the previous page (default 0 = first page).")]
+        int cursor = 0,
         [Description("Overlaps up to this depth and gaps up to it count as contacts (mm, default 1).")]
         double toleranceMm = 1,
-        [Description("Rays per side of the grid along each axis through a box overlap (default 5 → 75 rays per pair, max 15).")]
+        [Description("Rays per side of each grid along each axis (default 5 → 75 rays per grid, max 15).")]
         int raysPerSide = 5,
+        [Description("An axis confirms an overlap only with at least this many rays of common steel deeper than " +
+                     "toleranceMm (default 2: one ray is not enough).")]
+        int minConfirmingRays = 2,
         [Description("List the pairs joined by a bolt group or a weld (default false: counted only).")]
         bool includeLinked = false,
         [Description("List the box overlaps the exact test found clear (default false: counted only).")]
         bool includeClear = false,
-        [Description("Box-overlap pairs tested exactly, deepest first (default 300, max 3000).")]
-        int maxPairs = 300,
-        [Description("Time budget for the exact tests, checked between pairs (s, default 40, max 50).")]
+        [Description("Pairs tested with rays in this page (default 1000, max 5000); linked and oriented-box-clear pairs do not count.")]
+        int maxPairs = 1000,
+        [Description("Time budget of a page, checked between pairs (s, default 40, max 50).")]
         double maxSeconds = 40,
-        [Description("Cap on parts read per group (default 2000).")]
-        int maxParts = 2000,
+        [Description("Cap on parts read per group (default 5000).")]
+        int maxParts = 5000,
         [Description("Cap on findings listed (default 200).")]
         int maxResults = 200)
     {
         var a = Families(groupA, "groupA");
         if (a.IsEmpty) throw new ModelContextProtocol.McpException("groupA is required. " + FilterSyntax);
         var b = string.IsNullOrWhiteSpace(groupB) ? new PartFilter() : Families(groupB, "groupB");
+        if (!ClashRunner.TryParseSelectors(skipBetween, out var skip, out var error))
+            throw new ModelContextProtocol.McpException("skipBetween: " + error);
+        if (!ClashRunner.TryParseSelectors(priority, out var first, out error))
+            throw new ModelContextProtocol.McpException("priority: " + error);
         return model.CheckClashes(new ClashRequest
         {
             GroupA = a,
             GroupB = b,
+            SkipBetween = skip,
+            Priority = first,
+            Cursor = Math.Max(0, cursor),
             ToleranceMm = Math.Max(0, Math.Min(toleranceMm, 50)),
-            RaysPerSide = Math.Max(1, Math.Min(raysPerSide, 15)),
+            RaysPerSide = Math.Max(2, Math.Min(raysPerSide, 15)),
+            MinConfirmingRays = Math.Max(1, Math.Min(minConfirmingRays, 20)),
             IncludeLinked = includeLinked,
             IncludeClear = includeClear,
-            MaxPairs = Math.Max(1, Math.Min(maxPairs, 3000)),
+            MaxPairs = Math.Max(1, Math.Min(maxPairs, 5000)),
             MaxSeconds = Math.Max(1, Math.Min(maxSeconds, 50)),
             MaxParts = Math.Max(1, Math.Min(maxParts, 20000)),
             MaxResults = Math.Max(1, Math.Min(maxResults, 2000)),

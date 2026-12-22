@@ -35,14 +35,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back and reopens the model), `tekla_delete_welds` (only the welds between two parts; the other
   welds of the parts are checked after the delete). `tekla_run_csharp` returns `balanceBefore`,
   `balanceAfter` and `balanceDelta` for mutating runs (`balance=false` skips it).
-- Clash check (fork lot 6): `tekla_check_clashes` — box overlaps as the first filter, each pair then
-  confirmed with rays along X, Y and Z on both solids and classified overlap / contact / clear /
-  linked (bolt group or weld, skipped by default) / unchecked.
+- Clash check (fork lot 6): `tekla_check_clashes` — box overlaps as the first filter, then links
+  (bolt group or weld, skipped by default) and oriented boxes (separating axis test, no ray), then
+  rays on both solids along the smaller part's own axes, focused where common steel was found;
+  classified overlap / contact / clear / linked. Pages by `cursor`/`nextCursor`; `skipBetween`
+  (e.g. `material:C24*`, wood against wood) and `priority` (name, class or material).
 - `tekla_export_reference_objects_file` says on how many objects the IFC file fills `ObjectType`.
 - `tekla_clearance` takes `raysAcross` (rays across the width of A); `tekla_section_by_plane`
   returns `elapsedSeconds`.
 
 ### Fixed
+
+- `tekla_check_clashes` (kea.11 field test on 1981 parts): one rule for every pair — an axis
+  confirms an overlap only with `minConfirmingRays` (default 2) rays of common steel, and every axis
+  whose rays crossed both parts must confirm; a liteau/volige pair came out `overlap` on one ray
+  along one axis, a PL80*8 through a PL12 came out `contact`. Rays follow the smaller part's axes
+  and a second grid is cast over the common region. Long timbers no longer eat the budget: oriented
+  boxes clear most of their pairs without a ray, small parts are tested first, and the rest
+  continues on the next page instead of ending `unchecked`.
 
 - `tekla_export_reference_objects_file` (kea.9 field report: "external-GUID mapping did not line
   up", types and names empty): before mapping the file, a probe on 20 objects finds how Tekla links

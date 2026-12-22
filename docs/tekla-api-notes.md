@@ -766,11 +766,20 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
 - **Boxes** from the `BOUNDING_BOX_*` report values (one call per part), trusted only after they
   matched `GetSolid()`'s box within 5 mm on the first 3 parts; otherwise every box comes from the
   solid, with a warning. `GetSolid()` is then read only for parts of a box-overlap pair.
+- **Oriented boxes** (kea.12) — the solid's vertices (`GetFaceEnumerator` → loops → vertices, as in
+  `tekla_get_part_solid`) projected on `Part.GetCoordinateSystem()` axes, +0.5 mm. A separating axis
+  test between the two clears a pair without a ray; read only for parts of a candidate pair (the solid
+  is needed for the rays anyway). Field test kea.11: 21347 candidate pairs on 1981 parts, long timbers
+  with 300–580 mm box overlaps first, 3808 tested in 50 s.
 - **Exact test** — `Solid.Intersect(LineSegment)` (as in `tekla_clearance`, verified live there) on a
-  grid of rays along X, Y and Z through the boxes' intersection; segments start and end outside both
-  boxes, so each part's crossings pair into inside stretches (an odd count = grazing, ray skipped).
-  Overlap only when EVERY axis that saw both parts shows common steel deeper than the tolerance: two
-  parts touching on a face show "common" steel only along rays lying in that face.
+  grid of rays along the three axes of the SMALLER part, over the common region of the two oriented
+  boxes, then up to twice over the region where common steel was found (grown by one cell);
+  segments start and end outside both boxes, so each part's crossings pair into inside stretches (an
+  odd count = grazing, ray skipped). Overlap only when every axis whose rays crossed both parts on at
+  least `minConfirmingRays` rays shows common steel deeper than the tolerance on that many rays: two
+  parts touching on a face show "common" steel only along rays lying in that face. kea.11 used global
+  axes and one ray could decide (field: overlap with x=0 y=5.5 z=0; contact with z=8 for a PL80*8
+  through a PL12).
 - **Links** — `Part.GetBolts()` (`PartToBoltTo`, `PartToBeBolted`, `GetOtherPartsToBolt()`) and
   `Part.GetWelds()` (`MainObject`, `SecondaryObject`), read only for parts of a candidate pair.
 - `ClashCheckHandler` (Tekla's own clash check) is not used: it runs asynchronously in the UI and

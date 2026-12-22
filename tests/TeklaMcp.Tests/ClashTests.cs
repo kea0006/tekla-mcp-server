@@ -93,15 +93,164 @@ public class ClashTests
     }
 
     [Fact]
-    public void Pairs_beyond_the_budget_are_reported_unchecked()
+    public void Pairs_beyond_a_page_continue_with_the_cursor()
     {
         var beam = Part("BEAM", Box(0, 0, 0, 2000, 100, 200));
         var plates = Enumerable.Range(0, 4).Select(i => Part("P" + i, Box(100 + i * 400, 0, 190, 200 + i * 400, 100, 210))).ToList();
-        var result = ClashRunner.Run(new[] { beam }, plates, new ClashRequest { MaxPairs = 2 });
-        Assert.Equal(4, result.CandidatePairs);
-        Assert.Equal(2, result.Overlaps);
-        Assert.Equal(2, result.Unchecked);
-        Assert.True(result.Truncated);
+        var first = ClashRunner.Run(new[] { beam }, plates, new ClashRequest { MaxPairs = 2 });
+        Assert.Equal(4, first.CandidatePairs);
+        Assert.Equal(2, first.Overlaps);
+        Assert.Equal(2, first.Unchecked);
+        Assert.Equal(2, first.NextCursor);
+        Assert.True(first.Truncated);
+        var second = ClashRunner.Run(new[] { beam }, plates, new ClashRequest { MaxPairs = 2, Cursor = first.NextCursor!.Value });
+        Assert.Equal(2, second.Overlaps);
+        Assert.Null(second.NextCursor);
+        Assert.Equal(0, second.Unchecked);
+        var all = first.Findings.Concat(second.Findings).Select(f => f.PartAGuid == "BEAM" ? f.PartBGuid : f.PartAGuid);
+        Assert.Equal(new[] { "P0", "P1", "P2", "P3" }, all.OrderBy(g => g));
+    }
+
+    // ------------------------------------------------------------ oriented parts (kea.12) ----
+
+    /// <summary>A box-shaped part in any orientation: its solid is exactly its oriented box.</summary>
+    private static ClashPart OPart(string guid, Obb o, string material = "S235JR")
+    {
+        var corners = o.Corners().ToList();
+        return new ClashPart
+        {
+            Guid = guid, Name = guid, Material = material,
+            Box = Box(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Min(p => p.Z),
+                      corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)),
+            Oriented = () => o,
+            Hits = (origin, dir, max) =>
+            {
+                var lo = o.ToLocal(origin);
+                var p = new[] { lo.X, lo.Y, lo.Z };
+                var d = new[] { Vec.Dot(dir, o.Axes[0]), Vec.Dot(dir, o.Axes[1]), Vec.Dot(dir, o.Axes[2]) };
+                double t0 = 0, t1 = max;
+                for (var k = 0; k < 3; k++)
+                {
+                    if (Math.Abs(d[k]) < 1e-12)
+                    {
+                        if (Math.Abs(p[k]) > o.Half[k] + 1e-9) return new double[0];
+                        continue;
+                    }
+                    var a = (-o.Half[k] - p[k]) / d[k];
+                    var b = (o.Half[k] - p[k]) / d[k];
+                    t0 = Math.Max(t0, Math.Min(a, b));
+                    t1 = Math.Min(t1, Math.Max(a, b));
+                }
+                return t1 > t0 ? new[] { t0, t1 } : new double[0];
+            },
+        };
+    }
+
+    /// <summary>An oriented box centred at c, turned by <paramref name="degrees"/> about Z, with sizes along its own x, y, z.</summary>
+    private static Obb Turned(Point3D c, double degrees, double sx, double sy, double sz)
+    {
+        var r = degrees * Math.PI / 180;
+        return new Obb
+        {
+            Center = c,
+            Axes = new[] { new Point3D(Math.Cos(r), Math.Sin(r), 0), new Point3D(-Math.Sin(r), Math.Cos(r), 0), new Point3D(0, 0, 1) },
+            Half = new[] { sx / 2, sy / 2, sz / 2 },
+        };
+    }
+
+    [Fact]
+    public void A_flat_bar_through_a_turned_plate_is_an_overlap_as_deep_as_the_bar_is_thick()
+    {
+        // Field case: PL12 crossed by a PL80*8 came out 'contact' with depth z=8 in kea.11.
+        var plate = OPart("PL12", Turned(new Point3D(0, 0, 0), 30, 300, 300, 12));
+        var bar = OPart("PL80*8", Turned(new Point3D(20, 10, 0), 30, 80, 8, 400));
+        var f = Assert.Single(Run(plate, bar).Findings);
+        Assert.Equal("overlap", f.Kind);
+        Assert.Equal(8, f.DepthMm!.Value, 0);
+        Assert.Equal("PL80*8", f.FramePartGuid);
+        Assert.True(f.ConfirmingRays >= 2);
+    }
+
+    [Fact]
+    public void A_batten_sunk_into_a_board_is_an_overlap_measured_on_its_thin_axis()
+    {
+        // Field case: liteau/volige came out 'overlap' on y=5.5 alone (x=0, z=0) — one rule must decide.
+        var board = OPart("VOLIGE", Turned(new Point3D(0, 0, 0), 25, 2000, 200, 22), "C24");
+        var batten = OPart("LITEAU", Turned(new Point3D(0, 0, 11 + 20 - 5.5), 115, 1500, 27, 40), "C24");
+        var f = Assert.Single(Run(board, batten).Findings);
+        Assert.Equal("overlap", f.Kind);
+        Assert.Equal(5.5, f.DepthMm!.Value, 1);
+        Assert.Equal(1, Math.Abs(f.DepthDirection!.Z), 3);
+    }
+
+    [Fact]
+    public void Turned_plates_face_to_face_are_a_contact_even_with_rays_lying_in_the_face()
+    {
+        var lower = OPart("LOWER", Turned(new Point3D(0, 0, 0), 30, 400, 300, 20));
+        var upper = OPart("UPPER", Turned(new Point3D(50, 0, 10 + 6), 30, 200, 150, 12));
+        var f = Assert.Single(Run(lower, upper).Findings);
+        Assert.Equal("contact", f.Kind);
+        Assert.Equal(0, f.GapMm!.Value, 1);
+        Assert.Null(f.DepthMm);
+    }
+
+    [Fact]
+    public void Parallel_sloping_timbers_whose_boxes_overlap_are_cleared_by_their_oriented_boxes_without_rays()
+    {
+        var one = OPart("T1", Turned(new Point3D(0, 0, 0), 45, 6000, 100, 200), "C24");
+        var two = OPart("T2", Turned(new Point3D(-212, 212, 0), 45, 6000, 100, 200), "C24"); // 300 mm aside
+        var result = Run(one, two);
+        Assert.Equal(1, result.CandidatePairs);     // the global boxes overlap…
+        Assert.Equal(1, result.ClearByOrientedBoxes); // …the oriented ones do not
+        Assert.Equal(0, result.Rays);
+        Assert.Equal("clear", Assert.Single(result.Findings).Kind);
+    }
+
+    [Fact]
+    public void SkipBetween_drops_wood_against_wood_and_keeps_wood_against_steel()
+    {
+        Assert.True(ClashRunner.TryParseSelectors("material:C24*; class:99", out var skip, out var error), error);
+        var a = OPart("A", Turned(new Point3D(0, 0, 0), 0, 1000, 100, 100), "C24");
+        var b = OPart("B", Turned(new Point3D(0, 0, 90), 0, 1000, 100, 100), "C24");
+        var steel = OPart("S", Turned(new Point3D(0, 0, -90), 0, 1000, 100, 100), "S355J2");
+        var result = ClashRunner.Run(new[] { a, b, steel }, null, new ClashRequest { SkipBetween = skip });
+        Assert.Equal(1, result.Skipped);        // A/B, both C24
+        Assert.Equal(1, result.CandidatePairs); // A/steel, after the skip
+        Assert.Contains("S", new[] { Assert.Single(result.Findings).PartAGuid, result.Findings[0].PartBGuid });
+    }
+
+    [Fact]
+    public void Priority_pairs_come_first()
+    {
+        Assert.True(ClashRunner.TryParseSelectors("mat:S355*", out var first, out _));
+        var beam = OPart("BEAM", Turned(new Point3D(0, 0, 0), 0, 4000, 100, 200), "C24");
+        var small = OPart("SMALL", Turned(new Point3D(-1000, 0, 100), 0, 50, 50, 20), "C24");
+        var steel = OPart("STEEL", Turned(new Point3D(1000, 0, 100), 0, 300, 300, 20), "S355J2");
+        var page = ClashRunner.Run(new[] { beam }, new[] { small, steel }, new ClashRequest { Priority = first, MaxPairs = 1 });
+        Assert.Equal("STEEL", Assert.Single(page.Findings).PartBGuid);
+        Assert.Equal(1, page.NextCursor);
+    }
+
+    [Fact]
+    public void Selectors_accept_material_and_explain_an_unknown_kind()
+    {
+        Assert.True(ClashRunner.TryParseSelectors("material:GL24h; name:LITEAU; class:3", out var list, out _));
+        Assert.Equal(new[] { "material", "name", "class" }, list.Select(s => s.Kind));
+        Assert.False(ClashRunner.TryParseSelectors("profile:IPE200", out _, out var error));
+        Assert.Contains("material:<material>", error);
+    }
+
+    [Fact]
+    public void Oriented_boxes_separate_only_when_apart()
+    {
+        var a = Turned(new Point3D(0, 0, 0), 45, 6000, 100, 200);
+        Assert.True(Obb.Separated(a, Turned(new Point3D(-212, 212, 0), 45, 6000, 100, 200), 1));
+        Assert.False(Obb.Separated(a, Turned(new Point3D(0, 0, 150), 0, 300, 300, 200), 1));
+        var frame = Obb.FromFrame(new Point3D(100, 0, 0), new Point3D(0, 2, 0), new Point3D(-1, 0, 0),
+                                  Box(0, -50, -10, 1000, 50, 10))!;
+        Assert.Equal(100, frame.Center.X, 6);
+        Assert.Equal(500, frame.Center.Y, 6);
+        Assert.Equal(500, frame.Half[0], 6);
     }
 
     [Fact]

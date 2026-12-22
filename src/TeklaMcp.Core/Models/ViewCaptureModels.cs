@@ -71,7 +71,7 @@ public sealed class ViewCaptureRequest
 /// <summary>A family of parts picked by name or class, optionally with a colour (capture setup).</summary>
 public sealed class PartFamily
 {
-    /// <summary>"name" or "class".</summary>
+    /// <summary>"name" or "class" ("material" in the clash check's skipBetween/priority).</summary>
     public string Kind { get; set; } = "name";
 
     /// <summary>Exact value, case-insensitive; '*' matches any run of characters.</summary>

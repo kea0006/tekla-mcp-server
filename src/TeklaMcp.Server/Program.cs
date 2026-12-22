@@ -128,8 +128,9 @@ const string serverInstructions =
     "STRUCTURE WORK: tekla_section_by_plane (contours in a plane, JSON/DXF), tekla_shift_structure " +
     "(move with fixed/stretched parts — never move a single-part bolt group yourself after its part: " +
     "it follows), tekla_clearance (gap by rays), tekla_create_bolt_group (bolts from global positions, " +
-    "read back), tekla_offset_curved_beam (concentric arc offset), tekla_check_clashes (box filter, then each " +
-    "pair confirmed on the solids: overlap / contact / clear / linked — report only overlaps as clashes). tekla_place_reference_model runs " +
+    "read back), tekla_offset_curved_beam (concentric arc offset), tekla_check_clashes (box filter, oriented boxes, then each " +
+    "pair confirmed by rays on the solids: overlap / contact / clear / linked — report only overlaps as clashes; " +
+    "when nextCursor is set, call again with cursor=nextCursor; skipBetween='material:…' skips e.g. wood against wood). tekla_place_reference_model runs " +
     "in the background: while state='running', poll tekla_get_reference_model_job — never call it " +
     "again, that would insert the file twice.\n\n" +
     "WAY BACK: before a risky change, tekla_create_checkpoint (saved copy of the model folder); " +
@@ -211,7 +212,7 @@ var informationalVersion = System.Reflection.Assembly.GetExecutingAssembly()
     .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
     .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
     .FirstOrDefault()?.InformationalVersion;
-var serverVersion = (informationalVersion ?? "0.9.1-kea.11").Split('+')[0];
+var serverVersion = (informationalVersion ?? "0.9.1-kea.12").Split('+')[0];
 
 builder.Services
     .AddMcpServer(options =>

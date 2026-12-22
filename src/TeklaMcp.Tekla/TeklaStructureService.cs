@@ -11,6 +11,7 @@ using TeklaMcp.Core.Structure;
 using TS = Tekla.Structures;
 using TSG = Tekla.Structures.Geometry3d;
 using TSM = Tekla.Structures.Model;
+using TSS = Tekla.Structures.Solid;
 
 namespace TeklaMcp.Tekla;
 
@@ -451,16 +452,24 @@ public sealed partial class TeklaModelService
                     if (useReportBox) solidBoxes++;
                 }
                 parts[guid] = part;
+                TSM.Solid? SolidOf()
+                {
+                    if (!solids.TryGetValue(guid, out var known))
+                    {
+                        SolidBox(part, out known);
+                        solids[guid] = known;
+                    }
+                    return known;
+                }
                 var clash = new ClashPart
                 {
                     Guid = guid, Name = part.Name ?? "", Profile = part.Profile?.ProfileString ?? "", Box = box,
+                    Material = part.Material?.MaterialString ?? "", Class = part.Class ?? "",
+                    // Read only for parts of a box-overlap pair: the solid is needed for the rays anyway.
+                    Oriented = () => OrientedBox(part, SolidOf()),
                     Hits = (origin, dir, max) =>
                     {
-                        if (!solids.TryGetValue(guid, out var solid))
-                        {
-                            SolidBox(part, out solid);
-                            solids[guid] = solid;
-                        }
+                        var solid = SolidOf();
                         if (solid == null) throw new InvalidOperationException("no solid");
                         var list = new List<double>();
                         // TODO(windows): Solid.Intersect(LineSegment), as in tekla_clearance (verified live there).
@@ -509,10 +518,56 @@ public sealed partial class TeklaModelService
                 result.Warnings.Add("A group reached maxParts=" + request.MaxParts + ": narrow the filters.");
             }
             result.Backend = BackendName;
-            result.Source = "box-filter+solid-rays";
+            result.Source = "box-filter+oriented-boxes+solid-rays";
             result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
             return result;
         });
+    }
+
+    /// <summary>
+    /// The solid's vertices bounded in the part's own coordinate system (global work plane): a tight box for a
+    /// long or sloping part, used by the separating axis test before any ray. Null when it cannot be read.
+    /// </summary>
+    private static Obb? OrientedBox(TSM.Part part, TSM.Solid? solid)
+    {
+        if (solid == null) return null;
+        // TODO(windows): GetCoordinateSystem + vertex enumeration as in tekla_get_part_solid (verified there).
+        var cs = part.GetCoordinateSystem();
+        var origin = ToPoint3D(cs.Origin);
+        var x = Vec.Unit(ToPoint3D(cs.AxisX));
+        var zRaw = x == null ? null : Vec.Cross(x, ToPoint3D(cs.AxisY));
+        var z = zRaw == null ? null : Vec.Unit(zRaw);
+        if (x == null || z == null) return null;
+        var y = Vec.Cross(z, x);
+        double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
+        var count = 0;
+        var faces = solid.GetFaceEnumerator();
+        while (faces.MoveNext())
+        {
+            if (!(faces.Current is TSS.Face face)) continue;
+            var loops = face.GetLoopEnumerator();
+            while (loops.MoveNext())
+            {
+                if (!(loops.Current is TSS.Loop loop)) continue;
+                var vertices = loop.GetVertexEnumerator();
+                while (vertices.MoveNext())
+                {
+                    if (!(vertices.Current is TSG.Point vertex)) continue;
+                    var d = Vec.Sub(ToPoint3D(vertex), origin);
+                    var p = new[] { Vec.Dot(d, x), Vec.Dot(d, y), Vec.Dot(d, z) };
+                    for (var k = 0; k < 3; k++)
+                    {
+                        lo[k] = Math.Min(lo[k], p[k]);
+                        hi[k] = Math.Max(hi[k], p[k]);
+                    }
+                    count++;
+                }
+            }
+        }
+        if (count < 4) return null;
+        // Half a millimetre of margin: the box must contain the solid for the separation test to be safe.
+        return Obb.FromFrame(origin, x, y,
+            new Box3D(new Point3D(lo[0] - 0.5, lo[1] - 0.5, lo[2] - 0.5), new Point3D(hi[0] + 0.5, hi[1] + 0.5, hi[2] + 0.5)));
     }
 
     /// <summary>The part's box from its BOUNDING_BOX_* report values (current = global work plane); null when absent.</summary>

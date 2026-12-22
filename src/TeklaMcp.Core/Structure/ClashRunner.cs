@@ -2,29 +2,39 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TeklaMcp.Core.Models;
+using TeklaMcp.Core.Rendering;
 
 namespace TeklaMcp.Core.Structure;
 
-/// <summary>A part for the clash check: its box (fast filter) and an exact ray test.</summary>
+/// <summary>A part for the clash check: its box (fast filter), its oriented box and an exact ray test.</summary>
 public sealed class ClashPart
 {
     public string Guid { get; set; } = "";
     public string Name { get; set; } = "";
     public string Profile { get; set; } = "";
+    public string Material { get; set; } = "";
+    public string Class { get; set; } = "";
     public Box3D Box { get; set; } = new Box3D();
+
+    /// <summary>The part's box in its own axes, read lazily (live: costs the solid); null = use the global box.</summary>
+    public Func<Obb?>? Oriented { get; set; }
 
     /// <summary>Distances t where origin + t·dir (dir unit, 0 ≤ t ≤ length) crosses the part's surface.</summary>
     public Func<Point3D, Point3D, double, IReadOnlyList<double>> Hits { get; set; } = (o, d, m) => new double[0];
 }
 
 /// <summary>
-/// Clash check (lot 6). Field report: a sampled estimate gave 378–433 mm between a curved beam and
-/// an oblique rafter where a vertical ray found no steel, and plates bearing on a flange came out as
-/// clashes. Here the box overlap is only the first filter; every candidate pair is then tested
-/// with rays parallel to X, Y and Z through the boxes' intersection, on both real solids, and
-/// classified: overlap (common steel deeper than the tolerance), contact (touching within it),
-/// clear (the boxes overlapped, the solids do not), linked (joined by a bolt group or a weld:
-/// skipped by default). Shared by the mock (box hits) and Tekla (Solid.Intersect).
+/// Clash check (lot 6, reworked in kea.12). Three filters, cheapest first:
+/// 1. global boxes (sweep along X) → candidate pairs, in a stable order so a cursor can page them;
+/// 2. links (bolt group, weld) and oriented boxes (separating axis test): a long timber laid on a slope
+///    has a huge global box but a tight oriented one, so most of its pairs end here without a ray;
+/// 3. rays on both real solids, along the three axes of the SMALLER part, over the two oriented boxes'
+///    common region, then again over the region where common steel was found (focused grid).
+/// One rule classifies every pair: 'overlap' when every axis whose rays crossed both parts (on at least
+/// MinConfirmingRays rays) also shows common steel deeper than the tolerance on at least MinConfirmingRays
+/// rays; depth = the smallest of those axis depths. Touching parts show common steel only along rays lying
+/// in the contact face, never along its normal: 'contact'. kea.11 judged on whatever axes happened to
+/// see both parts, so one ray decided (field report: overlap with depths x=0 y=5.5 z=0, contact with z=8).
 /// </summary>
 public static class ClashRunner
 {
@@ -34,15 +44,21 @@ public static class ClashRunner
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var result = new ClashResult();
         var tol = Math.Max(0, request.ToleranceMm);
-        var side = Math.Max(1, Math.Min(request.RaysPerSide, 15));
+        var side = Math.Max(2, Math.Min(request.RaysPerSide, 15));
+        var minRays = Math.Max(1, request.MinConfirmingRays);
         var self = groupB == null || groupB.Count == 0;
         result.Parts = self ? groupA.Count : groupA.Concat(groupB!).Select(p => p.Guid).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
-        var candidates = Candidates(groupA, self ? groupA : groupB!, self, tol);
+        var candidates = Order(Candidates(groupA, self ? groupA : groupB!, self, tol), request, result);
         result.CandidatePairs = candidates.Count;
-        var tested = 0;
-        foreach (var (a, b, boxOverlap) in candidates.OrderByDescending(c => c.BoxOverlap))
+        var start = Math.Max(0, Math.Min(request.Cursor, candidates.Count));
+        result.Cursor = start;
+        var obbs = new Dictionary<string, Obb?>(StringComparer.OrdinalIgnoreCase);
+        var i = start;
+        for (; i < candidates.Count; i++)
         {
+            if (result.Tested >= request.MaxPairs || clock.Elapsed.TotalSeconds > request.MaxSeconds) break;
+            var (a, b, boxOverlap) = candidates[i];
             var finding = new ClashFinding
             {
                 PartAGuid = a.Guid, PartAName = a.Name, PartAProfile = a.Profile,
@@ -60,15 +76,19 @@ public static class ClashRunner
                 if (request.IncludeLinked) Add(result, finding, request);
                 continue;
             }
-            if (tested >= request.MaxPairs || clock.Elapsed.TotalSeconds > request.MaxSeconds)
+            var oa = OrientedOf(a, obbs, result);
+            var ob = OrientedOf(b, obbs, result);
+            if (oa != null && ob != null && Obb.Separated(oa, ob, tol))
             {
-                finding.Kind = "unchecked";
-                result.Unchecked++;
-                Add(result, finding, request);
+                finding.Kind = "clear";
+                finding.Note = "oriented boxes apart (no ray needed)";
+                result.Clear++;
+                result.ClearByOrientedBoxes++;
+                if (request.IncludeClear) Add(result, finding, request);
                 continue;
             }
-            tested++;
-            Probe(a, b, tol, side, finding, result);
+            result.Tested++;
+            Probe(a, b, oa ?? Obb.FromBox(a.Box), ob ?? Obb.FromBox(b.Box), tol, side, minRays, finding, result);
             switch (finding.Kind)
             {
                 case "overlap": result.Overlaps++; Add(result, finding, request); break;
@@ -79,17 +99,80 @@ public static class ClashRunner
                     break;
             }
         }
+        result.Unchecked = candidates.Count - i;
         if (result.Unchecked > 0)
         {
+            result.NextCursor = i;
             result.Truncated = true;
-            result.Warnings.Add(result.Unchecked + " box overlap(s) were not tested exactly (maxPairs=" + request.MaxPairs +
-                                " or maxSeconds=" + request.MaxSeconds + "): they are listed as 'unchecked', narrow the groups.");
+            result.Warnings.Add(result.Unchecked + " candidate pair(s) remain after this page (maxPairs=" + request.MaxPairs +
+                                " ray-tested or maxSeconds=" + request.MaxSeconds + " reached): call again with cursor=" + i +
+                                " and the same groups to continue. Counts are for this page only.");
         }
-        // Overlaps first, deepest first; then contacts; then the rest.
         result.Findings = result.Findings
-            .OrderBy(f => f.Kind == "overlap" ? 0 : f.Kind == "contact" ? 1 : f.Kind == "unchecked" ? 2 : 3)
+            .OrderBy(f => f.Kind == "overlap" ? 0 : f.Kind == "contact" ? 1 : 2)
             .ThenByDescending(f => f.DepthMm ?? f.BoxOverlapMm).ToList();
         return result;
+    }
+
+    /// <summary>
+    /// Parses "material:C24*; class:12; name:LITEAU" for skipBetween/priority. Same syntax as the capture families,
+    /// plus the kind "material" (matériau, mat).
+    /// </summary>
+    public static bool TryParseSelectors(string? text, out List<PartFamily> selectors, out string error)
+    {
+        selectors = new List<PartFamily>();
+        error = "";
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        var rest = new List<string>();
+        foreach (var raw in text!.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var item = raw.Trim();
+            var colon = item.IndexOf(':');
+            var kind = colon > 0 ? item.Substring(0, colon).Trim().ToLowerInvariant() : "";
+            if (kind == "material" || kind == "matériau" || kind == "materiau" || kind == "mat")
+            {
+                var pattern = item.Substring(colon + 1).Trim();
+                if (pattern.Length == 0)
+                {
+                    error = "Selector '" + item + "' has an empty material.";
+                    return false;
+                }
+                selectors.Add(new PartFamily { Kind = "material", Pattern = pattern });
+            }
+            else if (item.Length > 0) rest.Add(item);
+        }
+        if (!CaptureSetup.TryParseFamilies(string.Join(";", rest), false, out var families, out error))
+        {
+            error = error.Replace("use name:<part name> or class:<class number>", "use name:<part name>, class:<class number> or material:<material>");
+            return false;
+        }
+        selectors.AddRange(families);
+        return true;
+    }
+
+    public static bool Matches(IReadOnlyList<PartFamily> selectors, ClashPart part) =>
+        selectors.Any(s => s.Kind == "material"
+            ? CaptureSetup.Matches(new PartFamily { Kind = "name", Pattern = s.Pattern }, part.Material, null)
+            : CaptureSetup.Matches(s, part.Name, part.Class));
+
+    /// <summary>
+    /// Drops the skipBetween pairs and orders the rest in a STABLE order (the cursor indexes it): priority pairs
+    /// first, then the smaller part's box from small to large (connection plates before long timbers), then GUIDs.
+    /// </summary>
+    public static List<(ClashPart A, ClashPart B, double BoxOverlap)> Order(
+        List<(ClashPart A, ClashPart B, double BoxOverlap)> pairs, ClashRequest request, ClashResult result)
+    {
+        var kept = pairs;
+        if (request.SkipBetween.Count > 0)
+        {
+            kept = pairs.Where(p => !(Matches(request.SkipBetween, p.A) && Matches(request.SkipBetween, p.B))).ToList();
+            result.Skipped = pairs.Count - kept.Count;
+        }
+        return kept
+            .OrderBy(p => request.Priority.Count > 0 && (Matches(request.Priority, p.A) || Matches(request.Priority, p.B)) ? 0 : 1)
+            .ThenBy(p => Math.Round(Math.Min(Diagonal(p.A.Box), Diagonal(p.B.Box)), 3))
+            .ThenBy(p => Key(p.A, p.B), StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>Pairs whose boxes, grown by the tolerance, overlap (sweep along X).</summary>
@@ -110,8 +193,7 @@ public static class ClashRunner
                 if (string.Equals(pa.Guid, pb.Guid, StringComparison.OrdinalIgnoreCase)) continue;
                 var overlap = BoxOverlap(pa.Box, pb.Box, tol);
                 if (overlap == null) continue;
-                var key = string.CompareOrdinal(pa.Guid, pb.Guid) < 0 ? pa.Guid + "|" + pb.Guid : pb.Guid + "|" + pa.Guid;
-                if (!seen.Add(key)) continue;
+                if (!seen.Add(Key(pa, pb))) continue;
                 pairs.Add((pa, pb, overlap.Value));
             }
         }
@@ -128,24 +210,115 @@ public static class ClashRunner
         return min < -tol ? (double?)null : min;
     }
 
-    private static void Probe(ClashPart a, ClashPart b, double tol, int side, ClashFinding finding, ClashResult result)
+    // ---------------------------------------------------------------- exact test ----
+
+    private sealed class Pass
     {
-        var lo = new[] { Math.Max(a.Box.Min.X, b.Box.Min.X) - tol, Math.Max(a.Box.Min.Y, b.Box.Min.Y) - tol, Math.Max(a.Box.Min.Z, b.Box.Min.Z) - tol };
-        var hi = new[] { Math.Min(a.Box.Max.X, b.Box.Max.X) + tol, Math.Min(a.Box.Max.Y, b.Box.Max.Y) + tol, Math.Min(a.Box.Max.Z, b.Box.Max.Z) + tol };
-        var ulo = new[] { Math.Min(a.Box.Min.X, b.Box.Min.X) - 10, Math.Min(a.Box.Min.Y, b.Box.Min.Y) - 10, Math.Min(a.Box.Min.Z, b.Box.Min.Z) - 10 };
-        var uhi = new[] { Math.Max(a.Box.Max.X, b.Box.Max.X) + 10, Math.Max(a.Box.Max.Y, b.Box.Max.Y) + 10, Math.Max(a.Box.Max.Z, b.Box.Max.Z) + 10 };
-        var depth = new double[3];
-        var bothOnAxis = new int[3];
-        Point3D? deepestAt = null;
-        var deepest = 0.0;
-        double? gap = null;
-        Point3D? gapAt = null;
-        var both = 0;
+        public readonly int[] Through = new int[3];
+        public readonly int[] Confirming = new int[3];
+        public readonly double[] Depth = new double[3];
+        public double Deepest;
+        public Point3D? DeepestAt;
+        public double? Gap;
+        public Point3D? GapAt;
+        public int Both;
+        /// <summary>Local bounds of the common stretches found (null when none).</summary>
+        public double[]? CommonLo, CommonHi;
+    }
+
+    private static void Probe(ClashPart a, ClashPart b, Obb oa, Obb ob, double tol, int side, int minRays,
+        ClashFinding finding, ClashResult result)
+    {
+        // Rays follow the smaller part's own axes: the thin direction of a plate or of a batten is one of them.
+        var aSmall = oa.Volume <= ob.Volume;
+        var frame = aSmall ? oa : ob;
+        finding.FramePartGuid = aSmall ? a.Guid : b.Guid;
+        var la = frame.LocalBoxOf(oa);
+        var lb = frame.LocalBoxOf(ob);
+        var lo = new double[3];
+        var hi = new double[3];
+        var ulo = new double[3];
+        var uhi = new double[3];
+        for (var k = 0; k < 3; k++)
+        {
+            lo[k] = Math.Max(Get(la.Min, k), Get(lb.Min, k)) - tol;
+            hi[k] = Math.Min(Get(la.Max, k), Get(lb.Max, k)) + tol;
+            ulo[k] = Math.Min(Get(la.Min, k), Get(lb.Min, k)) - 10;
+            uhi[k] = Math.Max(Get(la.Max, k), Get(lb.Max, k)) + 10;
+            if (hi[k] < lo[k]) { var m = (lo[k] + hi[k]) / 2; lo[k] = m; hi[k] = m; }
+        }
+        var pass = Cast(a, b, frame, lo, hi, ulo, uhi, side, tol, result);
+        var both = pass.Both;
+        double? gap = pass.Gap;
+        Point3D? gapAt = pass.GapAt;
+        // Focus: cast again over the region where common steel was found, grown by one cell of the
+        // previous grid (the common volume can reach that far between two rays). Twice at most.
+        for (var refine = 0; refine < 2 && pass.CommonLo != null; refine++)
+        {
+            var nlo = new double[3];
+            var nhi = new double[3];
+            for (var k = 0; k < 3; k++)
+            {
+                var cell = (hi[k] - lo[k]) / side;
+                nlo[k] = Math.Max(lo[k], pass.CommonLo[k] - cell);
+                nhi[k] = Math.Min(hi[k], pass.CommonHi![k] + cell);
+            }
+            var next = Cast(a, b, frame, nlo, nhi, ulo, uhi, side, tol, result);
+            both += next.Both;
+            if (next.Gap != null && (gap == null || next.Gap < gap)) { gap = next.Gap; gapAt = next.GapAt; }
+            if (next.CommonLo == null) break; // the focused grid missed it: keep the wider pass
+            pass = next;
+            lo = nlo;
+            hi = nhi;
+        }
+
+        finding.RaysThroughBoth = both;
+        finding.DepthByAxis = new Point3D(Math.Round(pass.Depth[0], 1), Math.Round(pass.Depth[1], 1), Math.Round(pass.Depth[2], 1));
+        var seenAxes = Enumerable.Range(0, 3).Where(k => pass.Through[k] >= minRays).ToList();
+        var confirmed = seenAxes.Where(k => pass.Confirming[k] >= minRays).ToList();
+        if (seenAxes.Count > 0 && confirmed.Count == seenAxes.Count)
+        {
+            var k = confirmed.OrderBy(x => pass.Depth[x]).First();
+            finding.Kind = "overlap";
+            finding.DepthMm = Math.Round(pass.Depth[k], 1);
+            finding.DepthDirection = Vec.Round(frame.Axes[k], 4);
+            finding.ConfirmingRays = pass.Confirming[k];
+            finding.At = Vec.Round(pass.DeepestAt!, 1);
+            if (seenAxes.Count < 3)
+                finding.Note = "confirmed on " + seenAxes.Count + " axis/axes; the other axes had fewer than " + minRays +
+                               " ray(s) through both parts";
+            return;
+        }
+        if (pass.Deepest > 0 || (gap != null && gap <= tol))
+        {
+            finding.Kind = "contact";
+            finding.GapMm = pass.Deepest > 0 ? 0 : Math.Round(gap!.Value, 1);
+            finding.At = Vec.Round(pass.Deepest > 0 ? pass.DeepestAt! : gapAt!, 1);
+            var deep = Enumerable.Range(0, 3).Where(k => pass.Depth[k] > tol).ToList();
+            if (deep.Count > 0)
+                finding.Note = "common steel deeper than the tolerance along " + string.Join(", ", deep.Select(AxisName)) +
+                               " only (" + string.Join(", ", deep.Select(k => pass.Confirming[k] + " ray(s)")) +
+                               "): rays lying in a contact face; the other axes found none, so this is not a volume overlap";
+            return;
+        }
+        finding.Kind = "clear";
+        if (gap != null)
+        {
+            finding.GapMm = Math.Round(gap.Value, 1);
+            finding.At = Vec.Round(gapAt!, 1);
+        }
+    }
+
+    /// <summary>One grid of side×side rays along each local axis of <paramref name="frame"/> over [lo, hi].</summary>
+    private static Pass Cast(ClashPart a, ClashPart b, Obb frame, double[] lo, double[] hi, double[] ulo, double[] uhi,
+        int side, double tol, ClashResult result)
+    {
+        var pass = new Pass();
         for (var k = 0; k < 3; k++)
         {
             var u = (k + 1) % 3;
             var v = (k + 2) % 3;
-            var dir = Axis(k);
+            var dir = frame.Axes[k];
             var length = uhi[k] - ulo[k];
             for (var i = 0; i < side; i++)
             for (var j = 0; j < side; j++)
@@ -154,14 +327,15 @@ public static class ClashRunner
                 c[k] = ulo[k];
                 c[u] = lo[u] + (hi[u] - lo[u]) * (i + 0.5) / side;
                 c[v] = lo[v] + (hi[v] - lo[v]) * (j + 0.5) / side;
-                var origin = new Point3D(c[0], c[1], c[2]);
+                var origin = frame.ToGlobal(new Point3D(c[0], c[1], c[2]));
                 result.Rays++;
                 var ia = Intervals(Safe(a, origin, dir, length, result));
                 if (ia.Count == 0) continue;
                 var ib = Intervals(Safe(b, origin, dir, length, result));
                 if (ib.Count == 0) continue;
-                both++;
-                bothOnAxis[k]++;
+                pass.Both++;
+                pass.Through[k]++;
+                var rayCommon = 0.0;
                 foreach (var x in ia)
                 foreach (var y in ib)
                 {
@@ -169,49 +343,50 @@ public static class ClashRunner
                     var e = Math.Min(x.Out, y.Out);
                     if (e - s > 0)
                     {
-                        if (e - s > depth[k]) depth[k] = e - s;
-                        if (e - s > deepest)
+                        rayCommon = Math.Max(rayCommon, e - s);
+                        if (e - s > pass.Depth[k]) pass.Depth[k] = e - s;
+                        if (e - s > pass.Deepest)
                         {
-                            deepest = e - s;
-                            deepestAt = Vec.Add(origin, Vec.Scale(dir, (s + e) / 2));
+                            pass.Deepest = e - s;
+                            pass.DeepestAt = Vec.Add(origin, Vec.Scale(dir, (s + e) / 2));
+                        }
+                        foreach (var t in new[] { s, e })
+                        {
+                            var p = new double[3];
+                            p[k] = ulo[k] + t;
+                            p[u] = c[u];
+                            p[v] = c[v];
+                            Extend(pass, p);
                         }
                     }
                     else
                     {
                         var g = s - e; // distance between the two stretches along the ray
-                        if (gap == null || g < gap)
+                        if (pass.Gap == null || g < pass.Gap)
                         {
-                            gap = g;
-                            gapAt = Vec.Add(origin, Vec.Scale(dir, (s + e) / 2));
+                            pass.Gap = g;
+                            pass.GapAt = Vec.Add(origin, Vec.Scale(dir, (s + e) / 2));
                         }
                     }
                 }
+                if (rayCommon > tol) pass.Confirming[k]++;
             }
         }
-        finding.RaysThroughBoth = both;
-        finding.DepthByAxis = new Point3D(Math.Round(depth[0], 1), Math.Round(depth[1], 1), Math.Round(depth[2], 1));
-        // Common steel along EVERY axis that saw both parts: a real volume overlap shows on all three;
-        // two parts touching on a face show steel "in common" only along rays lying in that face.
-        var seen = Enumerable.Range(0, 3).Where(k => bothOnAxis[k] > 0).Select(k => depth[k]).ToList();
-        if (seen.Count > 0 && seen.Min() > tol)
+        return pass;
+    }
+
+    private static void Extend(Pass pass, double[] p)
+    {
+        if (pass.CommonLo == null)
         {
-            finding.Kind = "overlap";
-            finding.DepthMm = Math.Round(seen.Min(), 1);
-            finding.At = Vec.Round(deepestAt!, 1);
+            pass.CommonLo = (double[])p.Clone();
+            pass.CommonHi = (double[])p.Clone();
             return;
         }
-        if (deepest > 0 || (gap != null && gap <= tol))
+        for (var k = 0; k < 3; k++)
         {
-            finding.Kind = "contact";
-            finding.GapMm = deepest > 0 ? 0 : Math.Round(gap!.Value, 1);
-            finding.At = Vec.Round(deepest > 0 ? deepestAt! : gapAt!, 1);
-            return;
-        }
-        finding.Kind = "clear";
-        if (gap != null)
-        {
-            finding.GapMm = Math.Round(gap.Value, 1);
-            finding.At = Vec.Round(gapAt!, 1);
+            pass.CommonLo[k] = Math.Min(pass.CommonLo[k], p[k]);
+            pass.CommonHi![k] = Math.Max(pass.CommonHi[k], p[k]);
         }
     }
 
@@ -229,7 +404,27 @@ public static class ClashRunner
         return list;
     }
 
-    private static Point3D Axis(int k) => k == 0 ? new Point3D(1, 0, 0) : k == 1 ? new Point3D(0, 1, 0) : new Point3D(0, 0, 1);
+    private static Obb? OrientedOf(ClashPart part, Dictionary<string, Obb?> cache, ClashResult result)
+    {
+        if (part.Oriented == null) return null;
+        if (cache.TryGetValue(part.Guid, out var known)) return known;
+        Obb? obb = null;
+        try { obb = part.Oriented(); }
+        catch (Exception ex) { Warn(result, "oriented box of " + part.Name + " " + part.Guid + ": " + ex.Message); }
+        cache[part.Guid] = obb;
+        return obb;
+    }
+
+    private static double Get(Point3D p, int k) => k == 0 ? p.X : k == 1 ? p.Y : p.Z;
+
+    private static string AxisName(int k) => k == 0 ? "x" : k == 1 ? "y" : "z";
+
+    private static double Diagonal(Box3D box) => Vec.Distance(box.Min, box.Max);
+
+    private static string Key(ClashPart a, ClashPart b) =>
+        string.CompareOrdinal(a.Guid.ToUpperInvariant(), b.Guid.ToUpperInvariant()) < 0
+            ? a.Guid.ToUpperInvariant() + "|" + b.Guid.ToUpperInvariant()
+            : b.Guid.ToUpperInvariant() + "|" + a.Guid.ToUpperInvariant();
 
     private static int UpperBound(List<double> sorted, double value)
     {

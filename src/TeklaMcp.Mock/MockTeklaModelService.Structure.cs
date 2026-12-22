@@ -318,7 +318,7 @@ public sealed partial class MockTeklaModelService
             var box = MockPartBox(o);
             return new ClashPart
             {
-                Guid = o.Guid, Name = o.Name, Profile = o.Profile, Box = box,
+                Guid = o.Guid, Name = o.Name, Profile = o.Profile, Material = o.Material, Class = o.Class, Box = box,
                 Hits = (origin, dir, max) => ClearanceRunner.BoxHits(box, origin, dir, max),
             };
         }
