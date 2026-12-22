@@ -351,10 +351,19 @@ public static class TeklaRemotingChannel
         channel = null;
         pipes = new List<string>();
         var major = TeklaAssemblyResolver.CompiledVersion?.Major;
-        // 2024+: Trimble.Remoting publishes no pipes. Decided before any Tekla type is mentioned.
-        // TODO(windows): a 2024+ guard would test EventWaitHandle.TryOpenExisting(channel + "$S")
-        // (decompilation, backlog §3) — unverified, so those builds are not guarded.
-        if (RemotingChannelNames.NamesItsOwnChannels(major)) return ChannelPublication.Unknown;
+        // 2024+: Trimble.Remoting publishes no pipes but an event per channel (checked live on 2026).
+        if (RemotingChannelNames.NamesItsOwnChannels(major))
+        {
+            if (major < FirstEventCheckedMajor) return ChannelPublication.Unknown;
+            try
+            {
+                channel = which == TeklaChannel.Drawing ? ReadDrawingChannel() : ReadModelChannel();
+                if (channel == null || EventPublished(channel)) return channel == null ? ChannelPublication.Unknown : ChannelPublication.Published;
+                pipes.AddRange(InstanceChannels(channel));
+                return pipes.Count > 0 ? ChannelPublication.PublishedUnderOtherName : ChannelPublication.NotPublished;
+            }
+            catch { return ChannelPublication.Unknown; }
+        }
 
         var complete = TryListPublishedTeklaPipes(pipes);
         if (!complete && !_incompleteListingLogged)
@@ -395,7 +404,9 @@ public static class TeklaRemotingChannel
         else if (state == ChannelPublication.NotPublished)
             text = $"{tekla} is not running: the channel '{channel}' this server was connected to is no longer " +
                    $"published (Tekla was closed or is restarting). Nothing was sent. Once the model is open in " +
-                   $"{tekla} again, just call again — the server reconnects by itself; no MCP server restart.";
+                   $"{tekla} again, " + (SupportsReconnect
+                       ? "just call again — the server reconnects by itself; no MCP server restart."
+                       : "restart this MCP server (reconnect it in the MCP client).");
         else
             text = $"{tekla} is running under another session or instance name than '{channel}', the channel this " +
                    "server is bound to — possibly a DIFFERENT Tekla. The server only reconnects to its own channel " +
@@ -698,10 +709,7 @@ public static class TeklaRemotingChannel
         var forced = Environment.GetEnvironmentVariable("TEKLA_MCP_CHANNEL");
         if (string.IsNullOrWhiteSpace(forced))
         {
-            Console.Error.WriteLine(
-                $"[tekla] Tekla {major} build: channel alignment skipped — Tekla " +
-                $"{RemotingChannelNames.FirstTrimbleRemotingMajor}+ names its Trimble.Remoting channels itself.");
-            return true;
+            return AlignTrimbleInstance(major);
         }
 
         var model = forced!.Trim();
@@ -710,6 +718,55 @@ public static class TeklaRemotingChannel
             "drawing channels follow by assembly name; SESSIONNAME left alone).");
         ForceChannelsByAssemblyName(model);
         return true;
+    }
+
+    /// <summary>
+    /// 2024+: the default name, unless only a second instance's name (…-PID) is published — Tekla was started
+    /// while the previous one was still closing, and keeps that name for its whole life (live, 2026.0.56107).
+    /// False = nothing published yet: retry on the next call.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool AlignTrimbleInstance(int major)
+    {
+        var plain = ReadModelChannel();
+        if (plain == null || major < FirstEventCheckedMajor || EventPublished(plain)) return true;
+        var instances = InstanceChannels(plain);
+        if (instances.Count == 0) return false;
+        if (instances.Count > 1)
+        {
+            Console.Error.WriteLine("[tekla] several Tekla instances publish channels (" + string.Join(", ", instances) +
+                                    "): close the extra ones, or set TEKLA_MCP_CHANNEL.");
+            return false;
+        }
+        Console.Error.WriteLine("[tekla] '" + plain + "' is not published; using the running instance's channel '" + instances[0] + "'.");
+        ForceChannelsByAssemblyName(instances[0]);
+        return true;
+    }
+
+    /// <summary>The "$S" event of a channel was checked live on Tekla 2026 only; older builds are left unguarded.</summary>
+    private const int FirstEventCheckedMajor = 2026;
+
+    private static bool EventPublished(string channel)
+    {
+        try
+        {
+            if (!System.Threading.EventWaitHandle.TryOpenExisting(channel + "$S", out var handle)) return false;
+            handle.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; } // it exists
+    }
+
+    private static List<string> InstanceChannels(string plain)
+    {
+        var list = new List<string>();
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("TeklaStructures"))
+            using (process)
+            {
+                var name = RemotingChannelNames.WithPid(plain, process.Id);
+                if (EventPublished(name)) list.Add(name);
+            }
+        return list;
     }
 
     /// <summary>The TEKLA_MCP_CHANNEL part of <see cref="AlignTrimbleRemoting"/>.</summary>
@@ -722,9 +779,22 @@ public static class TeklaRemotingChannel
             PatchChannel(typeof(TS.TeklaStructuresInfo).Assembly,
                 "Tekla.Structures.TeklaStructuresInternal.Remoter", baseChannel);
 
+        var catalogChannel = RemotingChannelNames.WithAssembly(model, "Tekla.Structures.Model", "Tekla.Structures.Catalogs");
+        if (catalogChannel != null) TryPatchCatalogChannel(catalogChannel);
+
         var drawingChannel = RemotingChannelNames.WithAssembly(model, "Tekla.Structures.Model", "Tekla.Structures.Drawing");
         if (drawingChannel != null)
             TryPatchDrawingChannel(drawingChannel);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void PatchCatalogChannel(string channel) =>
+        PatchChannel(typeof(global::Tekla.Structures.Catalogs.CatalogHandler).Assembly, "Tekla.Structures.CatalogInternal.Remoter", channel);
+
+    private static void TryPatchCatalogChannel(string channel)
+    {
+        try { PatchCatalogChannel(channel); }
+        catch (Exception ex) { Console.Error.WriteLine("[tekla] catalog channel alignment skipped: " + ex.Message); }
     }
 
     /// <summary>

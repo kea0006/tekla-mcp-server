@@ -11,7 +11,7 @@ assistants read, analyze and — after a preview — edit the open model and its
 [![Release](https://img.shields.io/github/v/release/tempalg1n/tekla-mcp-server?color=1F5FA8)](https://github.com/tempalg1n/tekla-mcp-server/releases)
 [![CI](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tempalg1n/tekla-mcp-server/actions/workflows/ci.yml)
 [![Tekla Structures 2021–2026](https://img.shields.io/badge/Tekla%20Structures-2021%E2%80%932026-1F5FA8)](#supported-tekla-versions)
-[![Tools](https://img.shields.io/badge/MCP%20tools-138-555)](docs/tools.md)
+[![Tools](https://img.shields.io/badge/MCP%20tools-143-555)](docs/tools.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 [Quick start](#quick-start-windows) · [What it can do](#what-it-can-do) · [Safety](#safety) ·
@@ -29,7 +29,7 @@ English · [Русский](README.ru.md)
 
 ```mermaid
 flowchart LR
-    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>138 tools"]
+    A["AI assistant<br/>Claude · Codex · Cursor"] -- "MCP over stdio" --> S["Tekla MCP Server<br/>143 tools"]
     S -- "Tekla Open API" --> T["Tekla Structures<br/>open model and drawings"]
 ```
 
@@ -103,7 +103,7 @@ Requirements, troubleshooting and building from source: [docs/setup.md](docs/set
 
 ## Tools
 
-138 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
+143 tools in seven toolsets. `TEKLA_MCP_TOOLSETS` can serve fewer of them, for clients that load
 every tool description into the context. Every tool, filter and convention:
 **[docs/tools.md](docs/tools.md)**.
 

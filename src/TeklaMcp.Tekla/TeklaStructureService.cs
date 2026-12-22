@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Geometry;
 using TeklaMcp.Core.Ifc;
 using TeklaMcp.Core.Models;
 using TeklaMcp.Core.Rendering;
@@ -437,7 +438,7 @@ public sealed partial class TeklaModelService
                 result.Warnings.Add("A group reached maxParts=" + request.MaxParts + ": narrow the filters.");
             }
             result.Backend = BackendName;
-            result.Source = "box-filter+oriented-boxes+solid-rays";
+            result.Source = "box-filter+oriented-boxes+face-rays";
             result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
             return result;
         });
@@ -447,7 +448,7 @@ public sealed partial class TeklaModelService
     /// The solid's vertices bounded in the part's own coordinate system (global work plane): a tight box for a
     /// long or sloping part, used by the separating axis test before any ray. Null when it cannot be read.
     /// </summary>
-    private static Obb? OrientedBox(TSM.Part part, TSM.Solid? solid)
+    private static Obb? OrientedBox(TSM.Part part, FaceSolid? solid)
     {
         if (solid == null) return null;
         // TODO(windows): GetCoordinateSystem + vertex enumeration as in tekla_get_part_solid (verified there).
@@ -460,28 +461,16 @@ public sealed partial class TeklaModelService
         var y = Vec.Cross(z, x);
         double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
         var count = 0;
-        var faces = solid.GetFaceEnumerator();
-        while (faces.MoveNext())
+        foreach (var vertex in solid.Vertices)
         {
-            if (!(faces.Current is TSS.Face face)) continue;
-            var loops = face.GetLoopEnumerator();
-            while (loops.MoveNext())
+            var d = Vec.Sub(vertex, origin);
+            var p = new[] { Vec.Dot(d, x), Vec.Dot(d, y), Vec.Dot(d, z) };
+            for (var k = 0; k < 3; k++)
             {
-                if (!(loops.Current is TSS.Loop loop)) continue;
-                var vertices = loop.GetVertexEnumerator();
-                while (vertices.MoveNext())
-                {
-                    if (!(vertices.Current is TSG.Point vertex)) continue;
-                    var d = Vec.Sub(ToPoint3D(vertex), origin);
-                    var p = new[] { Vec.Dot(d, x), Vec.Dot(d, y), Vec.Dot(d, z) };
-                    for (var k = 0; k < 3; k++)
-                    {
-                        lo[k] = Math.Min(lo[k], p[k]);
-                        hi[k] = Math.Max(hi[k], p[k]);
-                    }
-                    count++;
-                }
+                lo[k] = Math.Min(lo[k], p[k]);
+                hi[k] = Math.Max(hi[k], p[k]);
             }
+            count++;
         }
         if (count < 4) return null;
         // Half a millimetre of margin: the box must contain the solid for the separation test to be safe.

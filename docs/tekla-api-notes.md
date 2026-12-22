@@ -761,12 +761,22 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   The cheapest link with ≥ 15/20 is used; the counts go into the message either way. Which one wins
   live is not known yet.
 
-## Fit to part (fork lot 7) — not yet verified live
+## Joint tools (fork lot 7) — verified live on Tekla 2026.0.56107 (2026-12-22)
+
+- ✅ Fittings on the ends of curved PolyBeams, square and skew, lengthening and shortening.
+- ⚠️ A skew fitting on a piece whose reference line ends exactly at the plane left a curved PolyBeam without a
+  solid (volume 0, no error). `SplitPart` runs the line on past the plane; every write checks that the solid is still there.
+- `WEIGHT` of a profile counts its overall length: a skew cut adds weight although the volume is right. Compare volumes.
+- ⚠️ `BoltGroup.Insert` accepts any `BoltStandard`. When the name is not in the bolt ASSEMBLY catalogue (`assdb.db`)
+  the holes exist but `HEAD_DIAMETER`, `WEIGHT` and `NUT.NAME` are empty and the group has no solid. `CatalogHandler.GetBoltItems`
+  lists bolts, not assemblies. The France environment has `SB8.8…-EN 15048…`, not `8.8XOX`.
+- `ModelObjectVisualization.GetRepresentation` ignores temporary colours; read them with `GetTempRepresentation` / `GetAllTemporaryColored`.
+- `ClearTemporaryStates` and the camera restore read back identical. The view was only checked through the API (window minimized), not on a picture.
+- 2026 remoting channel: a Tekla started while another is closing publishes `…-Console-<pid>:…`; detected through the event `<channel>$S`.
 
 - **Fitting** — `new Fitting { Father = part, Plane = { Origin, AxisX, AxisY } }.Insert()`, the pattern
   verified live on Tekla 2026 in `tekla_create_parts`. Tekla keeps the side of the part holding its
-  reference line. Not yet run live: a fitting on a PolyBeam end (curved rafters), and how a fitting
-  placed beyond the end lengthens the part.
+  reference line. A fitting beyond the end lengthens the part (along the end tangent for an arc).
 - **Replaced fittings** — `Part.GetBooleans()` → `Fitting`s whose plane origin is nearer the fitted
   end than the other end are deleted first (`replaceEndFittings`).
 - **Geometry** — A's end and outward tangent from `GetPartCurveGeometry` (arc tangent for PolyBeams),
@@ -776,7 +786,11 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   lag right after a write), neighbours from `GetObjectsByBoundingBox` grown by 50 mm, then
   `ClashRunner` with links.
 
-## Clash check (fork lot 6) — not yet verified live
+## Clash check (fork lot 6) — verified live on Tekla 2026.0.56107 (2026-12-22)
+
+- **Rays in memory** (kea.14) — 95 % of the time went into `Solid.Intersect` calls. The solids' faces are read once
+  (`FaceSolid`) and the rays are cast in the server: 21 344 candidate pairs of 1981 parts in 5.7 s. Against the previous
+  verdicts on 5433 pairs, 33 differ, all within about a millimetre of the tolerance.
 
 - **Boxes** from the `BOUNDING_BOX_*` report values (one call per part), trusted only after they
   matched `GetSolid()`'s box within 5 mm on the first 3 parts; otherwise every box comes from the

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using ModelContextProtocol.Server;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Geometry;
 using TeklaMcp.Core.Joints;
 using TeklaMcp.Core.Models;
 using TeklaMcp.Core.Structure;
@@ -17,8 +18,12 @@ namespace TeklaMcp.Server.Tools;
 /// </summary>
 [McpServerToolType]
 [Toolset(ToolExposure.Model)]
-public static class ModelJointTools
+public static partial class ModelJointTools
 {
+    private const string ShowProgressDescription =
+        "true = while applying, zoom the active 3D view on the joint, colour the parts (green created, orange modified, red clash) and draw a " +
+        "temporary arrow; the camera, colours and markers are put back at the end (default false; adds about 3 s).";
+
     [McpServerTool(Name = "tekla_fit_to_part", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description(
         "Cut part A so that its end stops against a face of part B, with a Tekla fitting at that end. mode='square' " +
@@ -44,6 +49,8 @@ public static class ModelJointTools
         bool replaceEndFittings = true,
         [Description("false (default) = preview; true = write.")]
         bool apply = false,
+        [Description(ShowProgressDescription)]
+        bool showProgress = false,
         [Description(ToolHelpers.ExpectedModelPathDescription)]
         string? expectedModelPath = null)
     {
@@ -100,15 +107,51 @@ public static class ModelJointTools
             Normal = f.Normal,
             Loop = f.Loops[Math.Max(0, Math.Min(f.OuterLoopIndex, f.Loops.Count - 1))].Vertices,
         }).ToList();
+        var cutPoint = endPoint;
         try
         {
             result.Plan = FitPlanner.Plan(endPoint, tangent, section, faces, m, gapMm);
+            // A curved part cut back: its direction where the cut falls is not the one at its old end.
+            if (geometry.Segments.Any(s => s.Kind == "arc") && solidA != null && solidA.Found && result.Plan.EndMoveMm < -1)
+            {
+                var steelA = FaceSolid.From(solidA);
+                var back = -result.Plan.EndMoveMm;
+                for (var i = 0; i < 6; i++)
+                {
+                    var at = FitPlanner.Along(geometry.Segments, atEnd, back);
+                    if (at == null) break;
+                    var loop = steelA.Section(at.Value.Point, at.Value.Out).Where(l => l.Min(p => Vec.Distance(p, at.Value.Point)) < 600)
+                        .OrderBy(l => l.Min(p => Vec.Distance(p, at.Value.Point))).FirstOrDefault();
+                    if (loop == null) break;
+                    var offsets = loop.Select(p => Vec.Sub(p, at.Value.Point)).ToList();
+                    var plan = FitPlanner.Plan(at.Value.Point, at.Value.Out, offsets, faces, m, gapMm);
+                    var move = plan.EndMoveMm;
+                    if (back - move <= 0) break;
+                    plan.EndMoveMm = Math.Round(move - back, 2);
+                    (result.Plan, tangent, cutPoint, section) = (plan, at.Value.Out, at.Value.Point, offsets);
+                    if (Math.Abs(move) < 0.2) break;
+                    back -= move;
+                }
+            }
         }
         catch (ArgumentException ex) { throw new ModelContextProtocol.McpException(ex.Message); }
         result.Plan.PartGuid = geometry.Guid;
         result.Plan.AgainstGuid = b;
         result.Plan.End = atEnd ? "end" : "start";
+        // The face is the one the axis meets; A's section may meet other steel of B (a flange) before the cut.
+        var steelB = FaceSolid.From(solidB);
+        var early = 0.0;
+        foreach (var offset in section)
+        {
+            var at = Vec.Add(cutPoint, offset);
+            var toCut = Vec.Dot(Vec.Sub(result.Plan.CutOrigin, at), result.Plan.CutNormal) / Vec.Dot(tangent, result.Plan.CutNormal);
+            foreach (var hit in steelB.Hits(Vec.Add(at, Vec.Scale(tangent, toCut - 500)), tangent, 500)) early = Math.Max(early, 500 - hit);
+        }
+        if (early > 1 + 1.5 * Math.Max(0, -gapMm))
+            result.Warnings.Add("La section de A rencontre une autre partie de B (une aile ?) " + Math.Round(early) + " mm avant la coupe : la recoupe seule ne suffit pas, il y aura de la matière commune.");
 
+        using var view = new ProgressView(model, showProgress && apply, "Recoupe " + geometry.Name, new[] { result.Plan.CutOrigin }, result.Warnings);
+        var before = apply ? model.GetModelBalance(20) : null;
         var write = model.FitPartEnd(new FitPartEndSpec
         {
             PartGuid = geometry.Guid,
@@ -136,7 +179,10 @@ public static class ModelJointTools
                                         " mm). Check the fitting in Tekla.");
             }
         }
+        result.BalanceDelta = TeklaMcp.Core.Checkpoints.Balance.Compare(before!, model.GetModelBalance(20));
+        view.Color(new[] { geometry.Guid }, "modified");
         result.LocalCheck = model.CheckLocalClashes(new LocalClashRequest { Guids = new List<string> { geometry.Guid } });
+        view.Clashes(result.LocalCheck);
         return result;
     }
 }

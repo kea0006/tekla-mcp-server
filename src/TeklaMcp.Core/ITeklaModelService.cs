@@ -579,6 +579,44 @@ public interface ITeklaModelService
         bool apply,
         int? limit = null);
 
+    // -- Joints (lot 7) ---------------------------------------------------------------------
+
+    /// <summary>
+    /// Write one joint: plates, end fittings, cuts, welds, bolts. When a step fails, or when the model's weight
+    /// changes by anything else than the created plates and the parts cut, everything written is taken back.
+    /// </summary>
+    JointApplyResult ApplyJoint(JointSpec spec, bool apply);
+
+    /// <summary>Delete one cut made by <see cref="ApplyJoint"/>; false when Tekla refuses.</summary>
+    bool DeleteJointCut(string guid);
+
+    /// <summary>
+    /// Cut a Beam or PolyBeam in two at a plane by rebuilding both pieces from the original reference line (never
+    /// Operation.Split). Weight and length are checked; a wrong result is taken back.
+    /// </summary>
+    SplitPartResult SplitPart(SplitPartRequest request, bool apply);
+
+    /// <summary>Read the joint between two parts: plates linked to both, welds, bolts, end fittings.</summary>
+    JointSource ReadJoint(string partA, string partB, IReadOnlyList<string> extraParts);
+
+    /// <summary>Members (Beam, PolyBeam) with this profile.</summary>
+    IReadOnlyList<JointMember> FindMembers(string profile);
+
+    /// <summary>GUIDs of the parts welded or bolted to a part.</summary>
+    IReadOnlyList<string> LinkedParts(string guid);
+
+    /// <summary>
+    /// showProgress: zoom the active 3D view on a box and draw a temporary marker. The camera and the colours are
+    /// remembered and put back by <see cref="EndJointView"/>. Returns a warning, or null.
+    /// </summary>
+    string? BeginJointView(Box3D box, string label);
+
+    /// <summary>Temporary colour of parts: "created" green, "modified" orange, "clash" red.</summary>
+    void ColorJointView(IReadOnlyList<string> guids, string role);
+
+    /// <summary>Put the camera, the colours and the markers back. Returns warnings (empty = all restored).</summary>
+    IReadOnlyList<string> EndJointView(double holdSeconds);
+
     // -- Script escape hatch ----------------------------------------------------------------
 
     /// <summary>

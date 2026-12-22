@@ -196,6 +196,16 @@ public static class RemotingChannelNames
     }
 
     /// <summary>
+    /// The channel of a second Tekla of the same version, started while the first was still open: the PID goes
+    /// before the version ("…-Console:2026.0…" → "…-Console-18508:2026.0…"). Seen live on 2026.0.56107.
+    /// </summary>
+    public static string WithPid(string channel, int pid)
+    {
+        var colon = channel.LastIndexOf(':');
+        return colon < 0 ? channel + "-" + pid : channel.Substring(0, colon) + "-" + pid + channel.Substring(colon);
+    }
+
+    /// <summary>
     /// The same channel for another assembly: swaps the leading assembly name and keeps the rest
     /// (session/product segments and version), which is how Tekla names its channels in both the
     /// 2021–2023 and the 2024+ formats. Null when <paramref name="channel"/> does not start with

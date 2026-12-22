@@ -4,11 +4,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using TeklaMcp.Core;
+using TeklaMcp.Core.Geometry;
 using TeklaMcp.Core.Models;
 using TeklaMcp.Core.Structure;
 using TS = Tekla.Structures;
 using TSG = Tekla.Structures.Geometry3d;
 using TSM = Tekla.Structures.Model;
+using TSS = Tekla.Structures.Solid;
 
 namespace TeklaMcp.Tekla;
 
@@ -28,6 +30,7 @@ public sealed partial class TeklaModelService
         private readonly Dictionary<string, TSM.Part> _parts = new Dictionary<string, TSM.Part>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, TSM.Solid?> _solids = new Dictionary<string, TSM.Solid?>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, string>> _links = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FaceSolid?> _faces = new Dictionary<string, FaceSolid?>(StringComparer.OrdinalIgnoreCase);
         private readonly Stopwatch _solidClock = new Stopwatch();
         private readonly List<string> _warnings = new List<string>();
         private int _solidsRead;
@@ -68,12 +71,15 @@ public sealed partial class TeklaModelService
                 Guid = guid, Name = part.Name ?? "", Profile = part.Profile?.ProfileString ?? "", Box = box,
                 Material = part.Material?.MaterialString ?? "", Class = part.Class ?? "",
                 // Read only for parts of a box-overlap pair: the solid is needed for the rays anyway.
-                Oriented = () => OrientedBox(part, SolidOf(guid)),
+                Oriented = () => OrientedBox(part, FacesOf(guid)),
                 Hits = (origin, dir, max) =>
                 {
+                    // The faces are read once per part; rays are then computed here. Tekla's own intersection
+                    // only serves a solid whose faces could not be read.
+                    var faces = FacesOf(guid);
+                    if (faces != null) return faces.Hits(origin, dir, max);
                     var solid = SolidOf(guid) ?? throw new InvalidOperationException("no solid");
                     var list = new List<double>();
-                    // TODO(windows): Solid.Intersect(LineSegment), as in tekla_clearance (verified live there).
                     foreach (var hit in solid.Intersect(new TSG.LineSegment(ToPoint(origin), ToPoint(Vec.Add(origin, Vec.Scale(dir, max))))) ?? new ArrayList())
                         if (hit is TSG.Point point) list.Add(Vec.Dot(Vec.Sub(ToPoint3D(point), origin), dir));
                     return list;
@@ -89,6 +95,18 @@ public sealed partial class TeklaModelService
             finally { _solidClock.Stop(); }
             _solidsRead++;
             _solids[guid] = known;
+            return known;
+        }
+
+        private FaceSolid? FacesOf(string guid)
+        {
+            if (_faces.TryGetValue(guid, out var known)) return known;
+            var solid = SolidOf(guid);
+            _solidClock.Start();
+            try { known = solid == null ? null : ReadFaces(solid); }
+            catch { known = null; }
+            finally { _solidClock.Stop(); }
+            _faces[guid] = known;
             return known;
         }
 
@@ -134,6 +152,16 @@ public sealed partial class TeklaModelService
         }
     }
 
+    /// <summary>The solid's faces in the current (global) work plane; null when it has none.</summary>
+    private static FaceSolid? ReadFaces(TSM.Solid solid)
+    {
+        var result = new FaceSolid();
+        var faces = solid.GetFaceEnumerator();
+        while (faces.MoveNext())
+            if (faces.Current is TSS.Face face) result.Add(ToPoint3D(face.Normal), FaceLoops(face));
+        return result.FaceCount >= 4 ? result : null;
+    }
+
     public ClashResult CheckLocalClashes(LocalClashRequest request)
     {
         request = request ?? new LocalClashRequest();
@@ -173,7 +201,7 @@ public sealed partial class TeklaModelService
             source.Finish(result, boxesSeconds);
             foreach (var g in missing) result.Warnings.Add("Part " + g + " not found: not checked.");
             result.Backend = BackendName;
-            result.Source = "local:box-filter+oriented-boxes+solid-rays";
+            result.Source = "local:box-filter+oriented-boxes+face-rays";
             result.ElapsedSeconds = Math.Round(clock.Elapsed.TotalSeconds, 2);
             return result;
         });
@@ -202,6 +230,7 @@ public sealed partial class TeklaModelService
             try
             {
                 progress.BeginWrite();
+                var hadSolid = HasSolid(part);
                 if (spec.ReplaceEndFittings)
                     foreach (var f in old)
                     {
@@ -209,7 +238,7 @@ public sealed partial class TeklaModelService
                         result.DeletedCount++;
                     }
                 // Pattern verified live on Tekla 2026 in tekla_create_parts (Father + Plane{Origin, AxisX, AxisY}).
-                // TODO(windows): a Fitting on a PolyBeam end — not yet run live.
+                // Curved PolyBeam ends too (verified live, 2026).
                 var fitting = new TSM.Fitting
                 {
                     Father = part,
@@ -226,6 +255,17 @@ public sealed partial class TeklaModelService
                 result.CreatedGuids.Add(ModelGuid(fitting));
                 try { fitting.SetUserProperty("MCP_ORIGIN", spec.Origin); } catch { /* fittings may not take UDAs */ }
                 model.CommitChanges();
+                if (hadSolid && !HasSolid(part))
+                {
+                    // Seen live on a curved PolyBeam with a skew end cut: Tekla accepts it and the part has no volume left.
+                    fitting.Delete();
+                    if (spec.ReplaceEndFittings)
+                        foreach (var f in old) NewFitting(part, ToPoint3D(f.Plane.Origin), ToPoint3D(f.Plane.AxisX), ToPoint3D(f.Plane.AxisY)).Insert();
+                    model.CommitChanges();
+                    result.CreatedCount = result.ModifiedCount = result.DeletedCount = 0;
+                    result.CreatedGuids.Clear();
+                    result.Errors.Add("Tekla cannot build the part with this end cut (its solid is lost): the cut was taken back. Try mode='square'.");
+                }
                 progress.Complete();
             }
             catch (Exception ex)
@@ -236,4 +276,6 @@ public sealed partial class TeklaModelService
             return Stamp(result, progress);
         });
     }
+
+    private static bool HasSolid(TSM.Part part) => (ReadFaces(part.GetSolid())?.Volume() ?? 0) > 1;
 }

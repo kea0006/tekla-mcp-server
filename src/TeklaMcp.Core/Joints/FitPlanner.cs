@@ -77,6 +77,19 @@ public static class FitPlanner
             return Vec.Sub(d, Vec.Scale(tangent, Vec.Dot(d, tangent)));
         }).ToList();
 
+    /// <summary>The point of the centerline at a distance from one end, and the direction out of the part there; null past the other end.</summary>
+    public static (Point3D Point, Point3D Out)? Along(IReadOnlyList<CurveSegmentInfo> segments, bool fromEnd, double distance)
+    {
+        foreach (var s in fromEnd ? segments.Reverse() : segments)
+        {
+            if (distance > s.Length) { distance -= s.Length; continue; }
+            var k = fromEnd ? 1 - distance / s.Length : distance / s.Length;
+            var d = Vec.Unit(Vec.Sub(CurveSplit.PointAt(s, k + 1e-4), CurveSplit.PointAt(s, k - 1e-4)));
+            return d == null ? ((Point3D, Point3D)?)null : (CurveSplit.PointAt(s, k), Vec.Scale(d, fromEnd ? 1 : -1));
+        }
+        return null;
+    }
+
     /// <summary>The vertices within twice the section size of the end (the end zone of a long or curved part).</summary>
     public static List<Point3D> NearEnd(IEnumerable<Point3D> vertices, Point3D end, Point3D tangent)
     {

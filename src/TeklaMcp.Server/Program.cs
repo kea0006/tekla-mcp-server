@@ -134,6 +134,8 @@ const string serverInstructions =
     "in the background: while state='running', poll tekla_get_reference_model_job — never call it " +
     "again, that would insert the file twice.\n\n" +
     "JOINTS: tekla_fit_to_part cuts a part against a face of another (square or parallel, gap in mm); " +
+    "tekla_end_plate_joint joins two parts end to end, tekla_cleat_connection bolts a purlin to its rafter, tekla_notch_around opens a plate around a part, " +
+    "tekla_split_part cuts a part in two (curves kept; never Operation.Split), tekla_copy_joint repeats a validated joint; showProgress=true lets the user watch; " +
     "preview first, then apply, and read localCheck in the answer (clashes of the cut part with its neighbours).\n\n" +
     "WAY BACK: before a risky change, tekla_create_checkpoint (saved copy of the model folder); " +
     "tekla_restore_checkpoint puts the model back (close, copy, reopen). tekla_run_csharp returns " +

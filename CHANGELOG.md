@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Joint modelling (fork lot 7): `tekla_end_plate_joint`, `tekla_cleat_connection`, `tekla_notch_around`,
+  `tekla_split_part` and `tekla_copy_joint`. Preview by default; one call writes one joint, checks that the
+  model's weight balance is explained, takes everything back otherwise, then runs a local clash check.
+- `showProgress` on the joint tools: temporary zoom, colours and arrow in the active 3D view, restored at the end.
+- The joint tools warn when a bolt standard is missing from the open bolt assembly catalogue.
 - Joint modelling (fork lot 7): `tekla_fit_to_part` — cut part A against a face of part B with a
   fitting, square to A or parallel to the face, with a gap measured perpendicular to the face;
   curved PolyBeams use their end tangent. Preview by default; after apply the gap is measured on A's
@@ -47,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tekla_export_reference_objects_file` says on how many objects the IFC file fills `ObjectType`.
 - `tekla_clearance` takes `raysAcross` (rays across the width of A); `tekla_section_by_plane`
   returns `elapsedSeconds`.
+
+### Fixed (fork kea.14)
+
+- Connection to a Tekla 2026 started while a previous Tekla was still closing: its channel carries the PID, the
+  server now looks for it.
+- `tekla_check_clashes`: solids are read once and the rays are cast in the server; a whole 1981-part model takes
+  seconds.
+- `tekla_fit_to_part`: a curved part cut back uses its direction where the cut falls; a cut that makes Tekla lose
+  the part's solid is taken back; a flange met before the cut is reported.
 
 ### Fixed
 

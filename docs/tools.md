@@ -3,7 +3,7 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **138 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **143 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
@@ -198,7 +198,18 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_check_clashes` | Clashes confirmed on the solids. Global boxes give the candidate pairs; `linked` pairs (bolt group or weld) are skipped unless `includeLinked`; pairs whose oriented boxes are apart are `clear` without a ray; the rest are crossed by grids of rays along the smaller part's own axes (`raysPerSide`, default 5), centre first, each axis stopping at `minConfirmingRays` confirming rays; a fine grid only on an axis that did not confirm while the common material found is narrower than two of its cells. `timings` gives the seconds per stage (boxes, candidates, links, solids, oriented boxes, rays). `overlap` when every axis whose rays crossed both parts confirms common material deeper than `toleranceMm` (default 1) on at least `minConfirmingRays` rays (default 2) — `depthMm` the smallest axis depth, `depthDirection` its axis; `contact` within the tolerance; `clear` otherwise. Pages in a stable order (`priority` first, then small parts): `cursor`/`nextCursor`; `skipBetween` (`material:C24*; class:…; name:…`) drops pairs where both parts match. `boxOverlapMm` keeps the rough estimate. Read-only. |
 | `tekla_create_bolt_group` | One bolt group from global bolt positions + bolt axis: the server picks the plane and spacings, reads the real positions back, corrects a uniform offset once (`correctedOffset`) and reports each bolt's deviation. Washers/nuts explicit (default: one washer and one nut, nut side). |
 | `tekla_fit_to_part` | Cut part A so its end stops against a face of part B, with a Tekla fitting: `mode='square'` (perpendicular to A's axis, placed where the first point of A's section reaches the face) or `'parallel'` (B's face moved by the gap); `gapMm` measured perpendicular to the face; curved PolyBeams use their end tangent. The face is the one A's axis (else its section) runs into. Existing fittings of that end are replaced. Preview by default; after apply: the fitting GUID, `measuredGapMm` on A's solid and `localCheck` (A against its neighbours on the solids). |
+| `tekla_end_plate_joint` | Join two parts end to end (straight or curved) with a pair of bolted end plates in the plane bisecting their axes: each part cut back by the plate thickness, one plate shop welded to each, bolts laid out in the plate's frame (`rows`, `columns`, `pitchMm`, `gaugeMm`, 0 = chosen; edge distances checked). `shape`: `section` or `rect` with an overhang. |
+| `tekla_cleat_connection` | Cleat (gusset) shop welded to a support and bolted through the web of the carried part (purlin on rafter): offset tw/2 + `webGapMm`, notched clear of the support's flanges, edge distances checked. |
+| `tekla_notch_around` | Cut an opening in a flat plate around a part running through it, with a gap; opened at the edge when less than `minStripMm` would be left. A cut that would split the plate is taken back. |
+| `tekla_split_part` | Cut a straight beam or curved PolyBeam in two at a plane, with a gap each side: both pieces are rebuilt on the original reference line (`Operation.Split` deformed curves on 2026). Cuts, end fittings, bolts and welds follow their piece; volume, lengths and balance are checked, a wrong result is taken back. |
+| `tekla_copy_joint` | Copy a validated joint to every similar place (same profile pair, angle and position within tolerances, mirrored places included). The preview lists the places; parts already joined are skipped; stops at the first problem. |
 | `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
+
+The joint tools take `showProgress=true` (off by default): while writing, the active 3D view zooms on the joint,
+created parts turn green, modified parts orange, clashing parts red, with a temporary arrow; camera, colours and
+markers are put back at the end, after an error too. Every write is followed by the weight balance and a local
+clash check. A warning says when the bolt standard is missing from the open catalogue (Tekla then drills the
+holes but creates no bolt, nut or washer).
 
 ### Checkpoints, model balance and welds by pair
 
