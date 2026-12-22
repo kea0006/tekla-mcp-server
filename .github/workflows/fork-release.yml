@@ -18,7 +18,19 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Unit tests
-        run: dotnet test tests/TeklaMcp.Tests -c Release
+        shell: pwsh
+        run: |
+          dotnet test tests/TeklaMcp.Tests -c Release --logger "trx;LogFileName=tests.trx" --results-directory test-results
+          $code = $LASTEXITCODE
+          # Name the failing tests in annotations, so they can be read without opening the log.
+          if ($code -ne 0 -and (Test-Path test-results/tests.trx)) {
+            [xml]$trx = Get-Content test-results/tests.trx -Raw
+            $trx.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Failed' | Select-Object -First 10 | ForEach-Object {
+              $text = "$($_.testName): $($_.Output.ErrorInfo.Message) $($_.Output.ErrorInfo.StackTrace)"
+              Write-Output ("::error::" + $text.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))
+            }
+          }
+          exit $code
       - name: Build Tekla 2026
         shell: pwsh
         run: dotnet build TeklaMcp.sln -c Release -p:TeklaVersion=2026.0.3 -p:Version=$env:VERSION
