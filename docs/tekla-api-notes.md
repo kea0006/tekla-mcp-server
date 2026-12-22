@@ -773,10 +773,13 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
   with 300–580 mm box overlaps first, 3808 tested in 50 s.
 - **Exact test** — `Solid.Intersect(LineSegment)` (as in `tekla_clearance`, verified live there) on a
   grid of rays along the three axes of the SMALLER part, over the common region of the two oriented
-  boxes, then up to twice over the region where common steel was found (grown by one cell);
+  boxes, centre first, each axis stopping at `minConfirmingRays` confirming rays, then a fine grid only on
+  an axis that did not confirm while the common material found is narrower than two of its cells
+  (kea.12 refined every pair with common material twice: 106 000 rays for 698 pairs in 50 s live, 5×
+  slower than kea.11 — `timings` now reports boxes / solids / oriented boxes / rays separately);
   segments start and end outside both boxes, so each part's crossings pair into inside stretches (an
   odd count = grazing, ray skipped). Overlap only when every axis whose rays crossed both parts on at
-  least `minConfirmingRays` rays shows common steel deeper than the tolerance on that many rays: two
+  least `minConfirmingRays` rays shows common material deeper than the tolerance on that many rays: two
   parts touching on a face show "common" steel only along rays lying in that face. kea.11 used global
   axes and one ray could decide (field: overlap with x=0 y=5.5 z=0; contact with z=8 for a PL80*8
   through a PL12).

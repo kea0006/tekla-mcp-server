@@ -37,7 +37,7 @@ public sealed class ClashRequest
     /// <summary>Pairs tested with rays in this page; the rest go to the next page.</summary>
     public int MaxPairs { get; set; } = 1000;
 
-    /// <summary>Overlap needs at least this many rays, on one axis, with common steel deeper than the tolerance.</summary>
+    /// <summary>Overlap needs at least this many rays, on one axis, with common material deeper than the tolerance.</summary>
     public int MinConfirmingRays { get; set; } = 2;
 
     /// <summary>Budget for the exact tests, checked between pairs (a single remoting call is not bounded).</summary>
@@ -69,7 +69,7 @@ public sealed class ClashFinding
     /// <summary>GUID of the part whose own axes the rays followed (the smaller of the two).</summary>
     public string FramePartGuid { get; set; } = "";
 
-    /// <summary>Rays on the decisive axis with common steel deeper than the tolerance.</summary>
+    /// <summary>Rays on the decisive axis with common material deeper than the tolerance.</summary>
     public int ConfirmingRays { get; set; }
 
     /// <summary>Why the pair is classified so, when it is not obvious (one ray only, oriented boxes apart…).</summary>
@@ -120,4 +120,31 @@ public sealed class ClashResult
     public string Backend { get; set; } = "";
     public string Source { get; set; } = "";
     public double ElapsedSeconds { get; set; }
+
+    /// <summary>Solid.Intersect calls (one per part per ray; B is skipped when the ray misses A).</summary>
+    public int IntersectCalls { get; set; }
+
+    /// <summary>Axes that got a fine grid after the coarse one.</summary>
+    public int RefinedAxes { get; set; }
+
+    /// <summary>Where the page's time went.</summary>
+    public ClashTimings Timings { get; set; } = new ClashTimings();
+}
+
+/// <summary>Time per stage of a clash page (s). Solid reads are counted apart from the stage that triggered them.</summary>
+public sealed class ClashTimings
+{
+    /// <summary>Reading the parts and their global boxes (backend).</summary>
+    public double BoxesSeconds { get; set; }
+    /// <summary>Candidate pairs: sweep, skipBetween, ordering.</summary>
+    public double CandidatesSeconds { get; set; }
+    /// <summary>Bolt groups and welds of the candidate parts.</summary>
+    public double LinksSeconds { get; set; }
+    /// <summary>GetSolid() calls (live) and how many.</summary>
+    public double SolidsSeconds { get; set; }
+    public int SolidsRead { get; set; }
+    /// <summary>Oriented boxes: the solids' vertices projected on the part axes, plus the separating axis tests (solid reads excluded).</summary>
+    public double OrientedBoxesSeconds { get; set; }
+    /// <summary>Rays: Solid.Intersect and classification (solid reads excluded).</summary>
+    public double RaysSeconds { get; set; }
 }

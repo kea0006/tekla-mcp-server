@@ -212,7 +212,7 @@ var informationalVersion = System.Reflection.Assembly.GetExecutingAssembly()
     .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
     .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
     .FirstOrDefault()?.InformationalVersion;
-var serverVersion = (informationalVersion ?? "0.9.1-kea.12").Split('+')[0];
+var serverVersion = (informationalVersion ?? "0.9.1-kea.13").Split('+')[0];
 
 builder.Services
     .AddMcpServer(options =>

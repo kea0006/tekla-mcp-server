@@ -421,6 +421,8 @@ public sealed partial class TeklaModelService
             var useReportBox = true;
             var reportChecks = 0;
             var self = request.GroupB.IsEmpty;
+            var solidClock = new Stopwatch();
+            var solidsRead = 0;
             foreach (var mo in EnumerateParts(model))
             {
                 if (!(mo is TSM.Part part)) continue;
@@ -456,7 +458,10 @@ public sealed partial class TeklaModelService
                 {
                     if (!solids.TryGetValue(guid, out var known))
                     {
-                        SolidBox(part, out known);
+                        solidClock.Start();
+                        try { SolidBox(part, out known); }
+                        finally { solidClock.Stop(); }
+                        solidsRead++;
                         solids[guid] = known;
                     }
                     return known;
@@ -482,6 +487,7 @@ public sealed partial class TeklaModelService
                 if (inB) b.Add(clash);
             }
 
+            var boxesSeconds = clock.Elapsed.TotalSeconds;
             var links = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, string> LinksOf(string guid)
             {
@@ -510,6 +516,14 @@ public sealed partial class TeklaModelService
             var result = ClashRunner.Run(a, self ? null : b, request,
                 (x, y) => LinksOf(x.Guid).TryGetValue(y.Guid, out var link) ? link : null);
             result.Warnings.InsertRange(0, warnings);
+            // Solid reads happen inside the oriented-box stage (first use of a part) or, rarely, the ray stage.
+            var t = result.Timings;
+            t.BoxesSeconds = Math.Round(boxesSeconds, 2);
+            t.SolidsSeconds = Math.Round(solidClock.Elapsed.TotalSeconds, 2);
+            t.SolidsRead = solidsRead;
+            var inOriented = Math.Min(t.SolidsSeconds, t.OrientedBoxesSeconds);
+            t.OrientedBoxesSeconds = Math.Round(t.OrientedBoxesSeconds - inOriented, 2);
+            t.RaysSeconds = Math.Round(Math.Max(0, t.RaysSeconds - (t.SolidsSeconds - inOriented)), 2);
             if (solidBoxes > 0)
                 result.Warnings.Add(solidBoxes + " part(s) had no BOUNDING_BOX_* report values: their box came from the solid.");
             if (a.Count >= request.MaxParts || b.Count >= request.MaxParts)

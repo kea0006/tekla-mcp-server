@@ -199,11 +199,12 @@ public static class ModelStructureTools
         "global boxes give the candidate pairs; pairs joined by a bolt group or a weld are 'linked' (not tested, " +
         "hidden unless includeLinked); pairs whose ORIENTED boxes (each part's solid bounded in its own axes) are " +
         "apart are 'clear' without a ray; the rest are crossed by grids of rays along the three axes of the smaller " +
-        "part (Solid.Intersect live), first over the common region of the two oriented boxes, then focused on where " +
-        "common steel was found. One rule classifies every pair: 'overlap' when every axis whose rays crossed both " +
-        "parts on at least minConfirmingRays rays also shows common steel deeper than toleranceMm on at least " +
+        "part (Solid.Intersect live) over the common region of the two oriented boxes, centre first, each axis " +
+        "stopping once minConfirmingRays rays confirm; a fine grid only on an axis that did not confirm while the " +
+        "common material found is narrower than two of its cells. timings gives the seconds per stage. One rule classifies every pair: 'overlap' when every axis whose rays crossed both " +
+        "parts on at least minConfirmingRays rays also shows common material deeper than toleranceMm on at least " +
         "minConfirmingRays rays (depthMm = the smallest of those axis depths, depthDirection its global axis); " +
-        "'contact' when they touch within toleranceMm (a plate bearing on a flange: common steel only along rays in " +
+        "'contact' when they touch within toleranceMm (a plate bearing on a flange: common material only along rays in " +
         "the contact face — a note says so); 'clear' otherwise (hidden unless includeClear). Pairs are paged in a " +
         "stable order (priority pairs first, then small parts before long ones): when nextCursor is set, call again " +
         "with cursor=nextCursor and the same groups; counts are per page. Reads only. Example: groupA='name:POUTRE " +
@@ -225,7 +226,7 @@ public static class ModelStructureTools
         double toleranceMm = 1,
         [Description("Rays per side of each grid along each axis (default 5 → 75 rays per grid, max 15).")]
         int raysPerSide = 5,
-        [Description("An axis confirms an overlap only with at least this many rays of common steel deeper than " +
+        [Description("An axis confirms an overlap only with at least this many rays of common material deeper than " +
                      "toleranceMm (default 2: one ray is not enough).")]
         int minConfirmingRays = 2,
         [Description("List the pairs joined by a bolt group or a weld (default false: counted only).")]

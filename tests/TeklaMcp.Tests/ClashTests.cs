@@ -195,6 +195,27 @@ public class ClashTests
     }
 
     [Fact]
+    public void Rays_stop_once_each_axis_is_confirmed_and_contacts_get_no_fine_grid()
+    {
+        var plate = OPart("PL12", Turned(new Point3D(0, 0, 0), 30, 300, 300, 12));
+        var board = OPart("VOLIGE", Turned(new Point3D(0, 0, 6 + 11 - 12), 30, 2000, 200, 22), "C24"); // 12 mm in
+        var overlap = Run(plate, board);
+        Assert.Equal("overlap", Assert.Single(overlap.Findings).Kind);
+        Assert.Equal(12, overlap.Findings[0].DepthMm!.Value, 1);
+        Assert.True(overlap.Rays <= 12, "rays " + overlap.Rays);   // 2 per axis plus a few misses, not 75+
+
+        var lower = OPart("VOLIGE", Turned(new Point3D(0, 0, 0), 30, 2000, 200, 22), "C24");
+        var batten = OPart("LITEAU", Turned(new Point3D(0, 0, 11 + 20), 120, 1500, 27, 40), "C24");
+        var contact = Run(lower, batten);
+        var f = Assert.Single(contact.Findings);
+        Assert.Equal("contact", f.Kind);
+        Assert.Equal(0, contact.RefinedAxes);
+        Assert.True(contact.Rays <= 75, "rays " + contact.Rays);
+        if (f.Note != null) Assert.Contains("common material", f.Note);
+        Assert.True(contact.Timings.RaysSeconds >= 0);
+    }
+
+    [Fact]
     public void Parallel_sloping_timbers_whose_boxes_overlap_are_cleared_by_their_oriented_boxes_without_rays()
     {
         var one = OPart("T1", Turned(new Point3D(0, 0, 0), 45, 6000, 100, 200), "C24");
