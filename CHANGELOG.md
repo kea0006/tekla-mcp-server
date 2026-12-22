@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tekla_clearance` takes `raysAcross` (rays across the width of A); `tekla_section_by_plane`
   returns `elapsedSeconds`.
 
+### Changed (fork kea.15)
+
+- Default bolt standard of every bolting tool: `SB8.8G-EN 15048` (was `8.8XOX`, absent from the France catalogue).
+- `tekla_create_bolt_group`: the default single washer is now washer 3 (flat, ISO 7089) instead of washer 2 (spring washer in the default standard).
+
 ### Fixed (fork kea.14)
 
 - Connection to a Tekla 2026 started while a previous Tekla was still closing: its channel carries the PID, the

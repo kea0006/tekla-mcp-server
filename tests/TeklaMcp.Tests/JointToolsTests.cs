@@ -94,7 +94,9 @@ public class JointToolsTests
         var bolts = r.Plan.Bolts.Single();
         Assert.Equal(4, bolts.Positions.Count);
         Assert.True(!bolts.Washer1 && !bolts.Washer2 && bolts.Washer3 && bolts.Nut1);
-        Assert.Equal("8.8XOX", bolts.BoltStandard);
+        Assert.Equal("SB8.8G-EN 15048", bolts.BoltStandard);
+        var spec = new BoltGroupSpec();
+        Assert.True(spec.BoltStandard == bolts.BoltStandard && !spec.Washer1 && !spec.Washer2 && spec.Washer3 && spec.Nut1 && !spec.Nut2);
         Assert.All(bolts.Positions, p => Assert.True(100 - Math.Abs(p.Y) >= 25 && 95 - Math.Abs(p.Z) >= 25 && Math.Abs(p.Y) - 3.25 >= 21));
     }
 

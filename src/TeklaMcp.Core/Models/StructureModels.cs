@@ -280,15 +280,21 @@ public sealed class BoltGroupSpec
     public List<string> OtherPartGuids { get; set; } = new List<string>();
 
     public double BoltSize { get; set; } = 20;
-    public string BoltStandard { get; set; } = "8.8XOX";
+    /// <summary>
+    /// TDA default for every tool that bolts: class 8.8 galvanised, ISO 4017 / 4032 / 7089, CE marked (EN 15048).
+    /// It is in the France catalogue; the ISO 4014 variant starts at M16x65, too long for thin plates.
+    /// </summary>
+    public const string DefaultStandard = "SB8.8G-EN 15048";
+
+    public string BoltStandard { get; set; } = DefaultStandard;
     public double Tolerance { get; set; } = 2;
     public double CutLength { get; set; } = 100;
     public double ExtraLength { get; set; }
 
-    /// <summary>Tekla's bolt assembly: washer 1 under the head, washers 2 and 3 on the nut side.</summary>
+    /// <summary>Tekla's bolt assembly: washer 1 under the head, washers 2 and 3 on the nut side. In the default standard washer 2 is a spring washer (NFE 25515) and washer 3 the flat one (ISO 7089).</summary>
     public bool Washer1 { get; set; }
-    public bool Washer2 { get; set; } = true;
-    public bool Washer3 { get; set; }
+    public bool Washer2 { get; set; }
+    public bool Washer3 { get; set; } = true;
     public bool Nut1 { get; set; } = true;
     public bool Nut2 { get; set; }
 

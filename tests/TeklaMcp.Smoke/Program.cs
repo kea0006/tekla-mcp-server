@@ -37,7 +37,7 @@ await using (var client = await Connect(new Dictionary<string, string?>
 
     Require(client.ServerInfo.Name == "tekla-mcp",
         "initialize returned unexpected server name: " + client.ServerInfo.Name);
-    Require(client.ServerInfo.Version == "0.9.1-kea.14",
+    Require(client.ServerInfo.Version == "0.9.1-kea.15",
         "initialize returned unexpected server version: " + client.ServerInfo.Version);
     Require(!string.IsNullOrWhiteSpace(client.ServerInstructions),
         "initialize returned no server instructions.");

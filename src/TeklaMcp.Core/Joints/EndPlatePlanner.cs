@@ -26,7 +26,7 @@ public sealed class EndPlateOptions
     public string Shape = "section";
     public double OverhangX, OverhangY;
     public double Bolt = 20;
-    public string Standard = "8.8XOX";
+    public string Standard = BoltGroupSpec.DefaultStandard;
     /// <summary>0 = chosen by the tool.</summary>
     public int Rows, Columns;
     public double PitchY, GaugeX, OffsetX, OffsetY;

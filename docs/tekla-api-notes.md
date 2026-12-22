@@ -770,6 +770,8 @@ All of these carry `// TODO(windows):` in `TeklaStructureService.cs` / `TeklaFil
 - ⚠️ `BoltGroup.Insert` accepts any `BoltStandard`. When the name is not in the bolt ASSEMBLY catalogue (`assdb.db`)
   the holes exist but `HEAD_DIAMETER`, `WEIGHT` and `NUT.NAME` are empty and the group has no solid. `CatalogHandler.GetBoltItems`
   lists bolts, not assemblies. The France environment has `SB8.8…-EN 15048…`, not `8.8XOX`.
+- ✅ Default standard (kea.15) `SB8.8G-EN 15048` = `BoltGroupSpec.DefaultStandard`: bolt, nut and weight present (live, M16). Its washer 1 and 3 are
+  ISO 7089, washer 2 is a spring washer (NFE 25515), so one flat washer on the nut side is `Washer3`.
 - `ModelObjectVisualization.GetRepresentation` ignores temporary colours; read them with `GetTempRepresentation` / `GetAllTemporaryColored`.
 - `ClearTemporaryStates` and the camera restore read back identical. The view was only checked through the API (window minimized), not on a picture.
 - 2026 remoting channel: a Tekla started while another is closing publishes `…-Console-<pid>:…`; detected through the event `<channel>$S`.

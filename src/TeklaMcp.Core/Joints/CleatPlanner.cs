@@ -14,7 +14,7 @@ public sealed class CleatOptions
     /// <summary>Clearance to the support's flanges.</summary>
     public double FlangeGap = 5;
     public double Bolt = 16;
-    public string Standard = "8.8XOX";
+    public string Standard = BoltGroupSpec.DefaultStandard;
     /// <summary>Bolts across the depth, and along the carried part.</summary>
     public int Rows = 2, Columns = 1;
     /// <summary>0 = chosen.</summary>

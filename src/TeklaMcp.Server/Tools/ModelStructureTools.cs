@@ -292,8 +292,8 @@ public static class ModelStructureTools
         string? otherParts = null,
         [Description("Bolt diameter, mm (default 20).")]
         double boltSize = 20,
-        [Description("Bolt standard as in the Tekla catalogue (default '8.8XOX').")]
-        string boltStandard = "8.8XOX",
+        [Description("Bolt standard as in the Tekla catalogue (default '" + BoltGroupSpec.DefaultStandard + "').")]
+        string boltStandard = BoltGroupSpec.DefaultStandard,
         [Description("Hole tolerance, mm (default 2).")]
         double tolerance = 2,
         [Description("Cut length, mm (default 100): must span every bolted plate.")]
@@ -302,10 +302,10 @@ public static class ModelStructureTools
         double extraLength = 0,
         [Description("Washer under the head (default false).")]
         bool washer1 = false,
-        [Description("Washer on the nut side (default true).")]
-        bool washer2 = true,
-        [Description("Second washer on the nut side (default false).")]
-        bool washer3 = false,
+        [Description("Washer 2 of the assembly, nut side (default false): a spring washer in the default standard.")]
+        bool washer2 = false,
+        [Description("Washer 3 of the assembly, nut side (default true): the flat washer in the default standard.")]
+        bool washer3 = true,
         [Description("Nut (default true).")]
         bool nut1 = true,
         [Description("Second nut / lock nut (default false).")]
