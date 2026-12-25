@@ -650,8 +650,11 @@ public sealed partial class TeklaModelService
         var type = "";
         part.GetReportProperty("PROFILE_TYPE", ref type);
         var cs = part.GetCoordinateSystem();
+        var flange = 0.0;
+        try { part.GetReportProperty("PROFILE.WIDTH", ref flange); } catch { flange = 0; } // TODO(windows): b of the section; 0 = not read
         return new JointMember
         {
+            FlangeWidthMm = flange > 0 ? Math.Round(flange, 1) : 0,
             Guid = ModelGuid(part), Name = part.Name ?? "", Profile = part.Profile.ProfileString, ProfileType = type ?? "",
             Start = line.First(), End = line.Last(), Up = Vec.Unit(ToPoint3D(cs.AxisY)) ?? new Point3D(0, 0, 1), Curved = line.Count > 2,
         };

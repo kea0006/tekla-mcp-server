@@ -214,6 +214,8 @@ public sealed class JointMember
     /// <summary>Section axis along the profile's depth (the part's own Y).</summary>
     public Point3D Up { get; set; } = new Point3D();
     public bool Curved { get; set; }
+    /// <summary>Flange width of the section (b), mm; 0 when the backend could not read it.</summary>
+    public double FlangeWidthMm { get; set; }
 }
 
 /// <summary>An existing joint between A and B, ready to be written again elsewhere.</summary>

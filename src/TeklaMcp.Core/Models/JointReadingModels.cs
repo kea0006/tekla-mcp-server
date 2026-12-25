@@ -23,6 +23,8 @@ public sealed class JointReadMember
     public string Guid { get; set; } = "";
     public string Name { get; set; } = "";
     public string Profile { get; set; } = "";
+    /// <summary>Flange width of the section, mm; null when not read.</summary>
+    public double? FlangeWidthMm { get; set; }
 }
 
 public sealed class JointReadPlate

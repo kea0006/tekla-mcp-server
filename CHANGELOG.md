@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- TDA rules (fork, T4): `tekla_read_joint` reports a bolt class above 8.8, a plate grade above S275, a plate over a
+  2000 x 4000 sheet and an end plate that is not as wide as its member's flange; `tekla_find_modeling_issues` adds
+  `longer_than_12000` and `grade_above_s275`. `tekla_read_joint` now sees a gusset modelled as a flat bar (verified
+  live on a model copy); `tekla_check_member_ends` answers one row per end (`toFix`) with one proposed cut and takes
+  `minSeverity`.
+
 - `tekla_check_member_ends` (fork, T2): the setting-out check of member ends from the kea.4 branch, brought onto this
   line, now with a proposed cut per defect (`fix` = `tekla_fit_to_part` arguments). Read-only; not yet run live here.
 

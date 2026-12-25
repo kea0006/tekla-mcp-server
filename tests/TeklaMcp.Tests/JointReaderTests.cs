@@ -91,4 +91,22 @@ public class JointReaderTests
         Assert.False(JointReader.BoltClassAbove88("SB8.8G-EN 15048"));
         Assert.False(JointReader.BoltClassAbove88("7990"));
     }
+
+    [Fact]
+    public void End_plate_narrower_than_the_flange_is_reported_and_a_gusset_is_not()
+    {
+        // Plate in the plane x = 500, 200 x 100. Member A along X: the plate is its end plate. IPE330: b = 160.
+        var s = Source(16, 30, 60);
+        s.A.Start = P(0, 100, 50); s.A.End = P(500, 100, 50); s.A.FlangeWidthMm = 160;
+        Assert.Contains(JointReader.Describe(s).Findings, f => f.Contains("largeur d'aile"));
+
+        s.A.FlangeWidthMm = 200; // one dimension equals the flange
+        Assert.DoesNotContain(JointReader.Describe(s).Findings, f => f.Contains("largeur d'aile"));
+
+        s.A.FlangeWidthMm = 160; s.A.Start = P(500, 0, 50); s.A.End = P(500, 3000, 50); // member lying in the plate plane: a gusset
+        Assert.DoesNotContain(JointReader.Describe(s).Findings, f => f.Contains("largeur d'aile"));
+
+        s.A.FlangeWidthMm = 0; s.A.Start = P(0, 100, 50); s.A.End = P(500, 100, 50); // width not read: silent
+        Assert.DoesNotContain(JointReader.Describe(s).Findings, f => f.Contains("largeur d'aile"));
+    }
 }

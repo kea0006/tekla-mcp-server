@@ -21,8 +21,8 @@ public static class JointReader
         if (source == null) throw new ArgumentNullException(nameof(source));
         var r = new JointReading
         {
-            A = new JointReadMember { Guid = source.A.Guid, Name = source.A.Name, Profile = source.A.Profile },
-            B = new JointReadMember { Guid = source.B.Guid, Name = source.B.Name, Profile = source.B.Profile },
+            A = new JointReadMember { Guid = source.A.Guid, Name = source.A.Name, Profile = source.A.Profile, FlangeWidthMm = source.A.FlangeWidthMm > 0 ? source.A.FlangeWidthMm : (double?)null },
+            B = new JointReadMember { Guid = source.B.Guid, Name = source.B.Name, Profile = source.B.Profile, FlangeWidthMm = source.B.FlangeWidthMm > 0 ? source.B.FlangeWidthMm : (double?)null },
             EndCuts = source.Joint.Fits.Count,
         };
         r.Warnings.AddRange(source.Warnings);
@@ -106,6 +106,7 @@ public static class JointReader
                 SizeAbove = w.SizeAbove, SizeBelow = w.SizeBelow, Around = w.Around,
             });
 
+        EndPlateWidths(source, r);
         r.Summary.Add(source.A.Name + " (" + source.A.Profile + ") / " + source.B.Name + " (" + source.B.Profile + ") : " + r.Plates.Count + " plat(s), " +
                       r.BoltGroups.Sum(b => b.Count) + " boulon(s) en " + r.BoltGroups.Count + " groupe(s), " + r.Welds.Count + " soudure(s), " + r.EndCuts + " recoupe(s).");
         foreach (var p in r.Plates)
@@ -117,6 +118,44 @@ public static class JointReader
         foreach (var w in r.Welds)
             r.Summary.Add("Soudure " + w.MainName + " / " + w.SecondaryName + " : a = " + Mm(w.SizeAbove) + (w.SizeBelow > 0 ? " et " + Mm(w.SizeBelow) : "") + (w.Around ? ", périphérique." : "."));
         return r;
+    }
+
+    /// <summary>
+    /// TDA rule: an end plate is as wide as the flange of its member. An end plate here is a plate welded to A or B
+    /// and standing square to that member's axis (within 20°); a gusset, lying along the member, is not concerned.
+    /// Silent when the flange width was not read.
+    /// </summary>
+    private static void EndPlateWidths(JointSource source, JointReading r)
+    {
+        foreach (var member in new[] { source.A, source.B })
+        {
+            if (member.FlangeWidthMm <= 0) continue;
+            var axis = Vec.Unit(Vec.Sub(member.End, member.Start));
+            if (axis == null) continue;
+            foreach (var p in source.Joint.Plates)
+            {
+                if (!source.Joint.Welds.Any(w => (Same(w.Main, member.Guid) && Same(w.Secondary, p.Key)) || (Same(w.Main, p.Key) && Same(w.Secondary, member.Guid)))) continue;
+                var read = r.Plates.FirstOrDefault(x => Same(x.Guid, p.Key));
+                var normal = Newell(p.Contour);
+                if (read == null || normal == null || Math.Abs(Vec.Dot(normal, axis)) < 0.94) continue;
+                if (Math.Abs(read.WidthMm - member.FlangeWidthMm) <= 1 || Math.Abs(read.LengthMm - member.FlangeWidthMm) <= 1) continue;
+                r.Findings.Add("Platine " + p.Name + " : " + Mm(read.LengthMm) + " x " + Mm(read.WidthMm) + " mm, aucune dimension égale à l'aile de " + member.Name +
+                               " (" + member.Profile + ", b = " + Mm(member.FlangeWidthMm) + " mm) (règle TDA : platine à la largeur d'aile).");
+            }
+        }
+    }
+
+    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static Point3D? Newell(IReadOnlyList<Point3D> pts)
+    {
+        double x = 0, y = 0, z = 0;
+        for (var i = 0; i < pts.Count; i++)
+        {
+            Point3D a = pts[i], b = pts[(i + 1) % pts.Count];
+            x += (a.Y - b.Y) * (a.Z + b.Z); y += (a.Z - b.Z) * (a.X + b.X); z += (a.X - b.X) * (a.Y + b.Y);
+        }
+        return Vec.Unit(new Point3D(x, y, z));
     }
 
     /// <summary>True when a steel grade name carries a yield above the limit: "S355J2" against 275.</summary>

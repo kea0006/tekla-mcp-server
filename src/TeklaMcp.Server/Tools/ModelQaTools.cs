@@ -20,7 +20,9 @@ public static class ModelQaTools
     [McpServerTool(Name = "tekla_find_modeling_issues", ReadOnly = true, OpenWorld = false)]
     [Description("Run model-quality checks over the objects in scope and report likely problems, " +
                  "grouped by issue with sample GUIDs. Checks: missing material, missing profile, " +
-                 "missing class, zero/absent weight, and not-numbered (empty or '(?)' assembly position). " +
+                 "missing class, zero/absent weight, not-numbered (empty or '(?)' assembly position), and two TDA shop rules: " +
+                 "longer_than_12000 (a part longer than 12000 mm does not fit the galvanizing bath; only matters for galvanized parts) " +
+                 "and grade_above_s275 (steel grade above S275). " +
                  "Bolts and welds are excluded from part-property checks. Optional filters and " +
                  "useSelection narrow the scope.")]
     public static QaReport FindModelingIssues(
@@ -76,6 +78,10 @@ public static class ModelQaTools
             if (string.IsNullOrWhiteSpace(o.AssemblyPos) ||
                 o.AssemblyPos!.IndexOf("(?)", StringComparison.Ordinal) >= 0)
                 Flag("not_numbered", "Part has no final assembly position (empty or '(?)' — model not numbered).", o);
+            if (o.LengthMm.HasValue && o.LengthMm.Value > 12000.5)
+                Flag("longer_than_12000", "Part longer than 12000 mm: over the TDA limit for a galvanized piece (ignore if the part is not galvanized).", o);
+            if (TeklaMcp.Core.Joints.JointReader.GradeAbove(o.Material, 275))
+                Flag("grade_above_s275", "Steel grade above S275: needs an exception granted by the engineer (TDA rule).", o);
         }
 
         var report = new QaReport
