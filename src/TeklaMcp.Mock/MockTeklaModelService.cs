@@ -744,6 +744,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
 
             if (!apply) continue;
             _objects.Add(info);
+            _boxSolids.Add(guid);
             var udas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["MCP_ORIGIN"] = "mcp:create",
@@ -2254,6 +2255,7 @@ public sealed partial class MockTeklaModelService : ITeklaModelService
             info.LengthMm = Math.Round(len, 1);
             info.WeightKg = Math.Round(len / 1000.0 * 50.0, 1); // nominal synthetic density
             Recenter(info);
+            SetBoxBounds(info);
         }
         else if (spec.Contour != null && spec.Contour.Count > 0)
         {

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tekla_check_member_ends` (fork, T2): the setting-out check of member ends from the kea.4 branch, brought onto this
+  line, now with a proposed cut per defect (`fix` = `tekla_fit_to_part` arguments). Read-only; not yet run live here.
+
 - `tekla_read_joint` (fork, T1): reads the joint between two parts in one call — plates, bolt groups with smallest
   pitch and edge distance per plate, welds, end cuts — and lists what to check (2.2 d0, 1.2 d0, washers). Read-only.
   Not yet run on a live model.
