@@ -144,9 +144,10 @@ public static class ModelQaTools
         "≥ 20 mm, medium ≥ 5 mm, low, info) then size, each with a one-line text, the end (start/end of " +
         "the reference line), the location and the other part. Names match EXACTLY (case-insensitive) " +
         "unless they contain '*' (e.g. 'NOUE*'); separate several names with commas " +
-        "('NOUE CENTRALE,RIVE'). Each gap, overlap, void and not_plumb defect carries 'fix': the cut proposed to cure it, as the arguments " +
-        "of tekla_fit_to_part (square cut first; along the support face for an end that is not parallel). The check writes nothing: run the proposal " +
-        "as a preview, then apply it. Read-only. " +
+        "('NOUE CENTRALE,RIVE'). START WITH 'toFix': one row per end to rework (defects at or above minSeverity gathered, worst first) with ONE " +
+        "proposed cut, as the arguments of tekla_fit_to_part (square cut first; along the support face for an end that is not parallel). " +
+        "Each gap, overlap, void and not_plumb defect also carries its own 'fix'. The check writes nothing: run a proposal as a preview, " +
+        "then apply it. Read-only. " +
         "Each part costs one solid read: keep the families to a few hundred parts (maxParts).")]
     public static MemberEndCheckResult CheckMemberEnds(
         ITeklaModelService model,
@@ -165,9 +166,10 @@ public static class ModelQaTools
         [Description("Also look for members passing through a support or a neighbour. Default true.")] bool checkCrossings = true,
         [Description("Level of the member top against the support top: 'above' (default, only a top rising above the support), 'both', 'off'.")] string levelCheck = "above",
         [Description("Cap on members and on supports read. Default 300.")] int maxParts = 300,
-        [Description("Also list every end with its measured values. Default false.")] bool includeOkEnds = false)
+        [Description("Also list every end with its measured values. Default false.")] bool includeOkEnds = false,
+        [Description("Lowest severity reported: 'high' (20 mm and more), 'medium' (default, 5 mm and more), 'low', 'info' (everything).")] string minSeverity = "medium")
     {
-        return MemberEndChecker.Run(model, new MemberEndCheckRequest
+        var result = MemberEndChecker.Run(model, new MemberEndCheckRequest
         {
             Members = Filter(memberName, memberClass, memberProfile, memberGuids, membersFromSelection),
             Supports = Filter(supportName, supportClass, supportProfile, supportGuids, false),
@@ -179,5 +181,7 @@ public static class ModelQaTools
             MaxParts = maxParts,
             IncludeOkEnds = includeOkEnds,
         });
+        MemberEndAnalyzer.Summarize(result, minSeverity);
+        return result;
     }
 }

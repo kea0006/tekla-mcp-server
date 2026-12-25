@@ -399,4 +399,26 @@ public class MemberCheckTests
         Assert.Null(MemberEndAnalyzer.ProposeFix(new MemberEndDefect { Kind = kind, MemberGuid = "M", OtherGuid = "S", End = "end" }));
         Assert.Null(MemberEndAnalyzer.ProposeFix(new MemberEndDefect { Kind = "gap", MemberGuid = "M", End = "end" }));
     }
+
+    [Fact]
+    public void Summarize_GathersAnEndInOneRowWithOneCut_AndDropsWhatIsBelowTheSeverity()
+    {
+        MemberEndDefect D(string kind, string sev, string? end, string member = "M") =>
+            new MemberEndDefect { Kind = kind, Severity = sev, End = end, MemberGuid = member, OtherGuid = "S", Text = kind };
+        var result = new MemberEndCheckResult
+        {
+            Defects = { D("void", "high", "end"), D("overlap", "medium", "end"), D("not_plumb", "low", "end"), D("crosses", "high", null), D("gap", "low", "start", "N") },
+        };
+        foreach (var d in result.Defects) d.Fix = MemberEndAnalyzer.ProposeFix(d);
+
+        MemberEndAnalyzer.Summarize(result, "medium");
+
+        Assert.Equal(3, result.Defects.Count);
+        Assert.Equal(2, result.DefectsBelowSeverity);
+        var row = Assert.Single(result.ToFix);
+        Assert.Equal("high", row.Severity);
+        Assert.Equal(2, row.Findings.Count);
+        Assert.Contains("mode=square", row.Fix!.Text);
+        Assert.Contains("entrant", row.Fix.Text); // the overlap decides the cut, not the void
+    }
 }

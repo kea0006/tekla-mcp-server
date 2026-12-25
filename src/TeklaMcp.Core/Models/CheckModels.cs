@@ -106,6 +106,23 @@ public sealed class MemberEndCheckRequest
     public bool IncludeOkEnds { get; set; }
 }
 
+/// <summary>One end to rework: its defects gathered, worst first, with ONE proposed cut (a proposal, never applied by the check).</summary>
+public sealed class MemberEndAction
+{
+    public string MemberGuid { get; set; } = "";
+    public string? MemberName { get; set; }
+    public string? AssemblyPos { get; set; }
+    /// <summary>start | end.</summary>
+    public string End { get; set; } = "";
+    public string? SupportGuid { get; set; }
+    public string? SupportName { get; set; }
+    /// <summary>Worst severity among the defects of this end.</summary>
+    public string Severity { get; set; } = "";
+    /// <summary>The defects of this end, worst first, one line each.</summary>
+    public List<string> Findings { get; set; } = new List<string>();
+    public MemberEndFix? Fix { get; set; }
+}
+
 /// <summary>
 /// A cut proposed for one defect, as arguments of <c>tekla_fit_to_part</c> (which previews by default).
 /// A proposal, not a decision: nothing is written by the check.
@@ -212,6 +229,10 @@ public sealed class MemberEndCheckResult
 
     /// <summary>Every end measured (includeOkEnds=true only).</summary>
     public List<MemberEndReport>? Ends { get; set; }
+    /// <summary>One row per end that has a defect at or above the requested severity: what is wrong and the single cut proposed.</summary>
+    public List<MemberEndAction> ToFix { get; set; } = new List<MemberEndAction>();
+    /// <summary>Defects below the requested severity, left out of <see cref="Defects"/>.</summary>
+    public int DefectsBelowSeverity { get; set; }
 
     /// <summary>Parts that could not be checked, with the reason.</summary>
     public List<string> Skipped { get; set; } = new List<string>();

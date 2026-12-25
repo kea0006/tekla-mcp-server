@@ -65,6 +65,41 @@ public static class MemberEndAnalyzer
 
     private static string F(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
+    private static readonly string[] FixOrder = { "overlap", "gap", "void", "not_plumb" };
+
+    /// <summary>
+    /// Keeps the defects at or above <paramref name="minSeverity"/> (high | medium | low | info) and gathers them
+    /// per end in <see cref="MemberEndCheckResult.ToFix"/>: an end has several defects (too long AND not parallel),
+    /// but it is cut once, so one row and one proposed cut — the one for an overlap first, then a gap, a void,
+    /// a face that is not parallel. Crossings carry no end and stay in Defects only.
+    /// </summary>
+    public static void Summarize(MemberEndCheckResult result, string? minSeverity)
+    {
+        var limit = Array.IndexOf(SeverityOrder, (minSeverity ?? "").Trim().ToLowerInvariant());
+        if (limit < 0) limit = SeverityOrder.Length - 1;
+        var kept = result.Defects.Where(d => { var i = Array.IndexOf(SeverityOrder, d.Severity); return i >= 0 && i <= limit; }).ToList();
+        result.DefectsBelowSeverity = result.Defects.Count - kept.Count;
+        result.Defects = kept;
+        result.ToFix = kept
+            .Where(d => d.End == "start" || d.End == "end")
+            .GroupBy(d => d.MemberGuid + "|" + d.End)
+            .Select(g =>
+            {
+                var first = g.First();
+                var withFix = g.Where(d => d.Fix != null).OrderBy(d => Array.IndexOf(FixOrder, d.Kind)).FirstOrDefault();
+                var support = withFix ?? g.FirstOrDefault(d => !string.IsNullOrEmpty(d.OtherGuid)) ?? first;
+                return new MemberEndAction
+                {
+                    MemberGuid = first.MemberGuid, MemberName = first.MemberName, AssemblyPos = first.MemberAssemblyPos, End = first.End!,
+                    SupportGuid = support.OtherGuid, SupportName = support.OtherName,
+                    Severity = g.Select(d => d.Severity).OrderBy(s => Array.IndexOf(SeverityOrder, s)).First(),
+                    Findings = g.Select(d => d.Text).ToList(),
+                    Fix = withFix?.Fix,
+                };
+            })
+            .OrderBy(a => Array.IndexOf(SeverityOrder, a.Severity)).ToList();
+    }
+
     /// <summary>
     /// The cut that would cure a defect of an end against its support: a square cut for an end too long,
     /// too short or partly beyond the support (TDA: square ends first), a cut along the support face for an end
