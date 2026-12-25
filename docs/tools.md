@@ -3,11 +3,11 @@
 Every tool of Tekla MCP Server, grouped by area. Overview and quick start: [README](../README.md);
 installation and configuration: [setup.md](setup.md).
 
-All tools use the `tekla_` prefix. The current build exposes **143 tools** in total, including
+All tools use the `tekla_` prefix. The current build exposes **144 tools** in total, including
 **54 drawing-specific tools**.
 
 Every tool declares MCP **tool annotations**, so clients such as Claude Desktop or Codex can
-approve reads without asking and ask before writes: 56 tools are `readOnlyHint=true`; the other 82
+approve reads without asking and ask before writes: 57 tools are `readOnlyHint=true`; the other 82
 also say whether they are `destructiveHint` (can modify or delete what is there) and
 `idempotentHint`. The hints describe what a tool can do with `apply=true`, not its preview
 default. Selection (`tekla_select_objects`, `tekla_select_drawing_objects`), `tekla_capture_view`
@@ -202,7 +202,7 @@ Axis labels for the grid-based tools come from `tekla_list_grids` / `tekla_resol
 | `tekla_cleat_connection` | Cleat (gusset) shop welded to a support and bolted through the web of the carried part (purlin on rafter): offset tw/2 + `webGapMm`, notched clear of the support's flanges, edge distances checked. |
 | `tekla_notch_around` | Cut an opening in a flat plate around a part running through it, with a gap; opened at the edge when less than `minStripMm` would be left. A cut that would split the plate is taken back. |
 | `tekla_split_part` | Cut a straight beam or curved PolyBeam in two at a plane, with a gap each side: both pieces are rebuilt on the original reference line (`Operation.Split` deformed curves on 2026). Cuts, end fittings, bolts and welds follow their piece; volume, lengths and balance are checked, a wrong result is taken back. |
-| `tekla_copy_joint` | Copy a validated joint to every similar place (same profile pair, angle and position within tolerances, mirrored places included). The preview lists the places; parts already joined are skipped; stops at the first problem. |
+| `tekla_read_joint` | Read the joint between two parts in one call: plates (size, thickness, grade, weight), bolt groups (diameter, standard, hole, washers, smallest pitch, smallest edge distance in each plate), welds and end cuts. `findings` lists a pitch under 2.2 d0, an edge distance under 1.2 d0, a bolt outside its plate, washers other than one on the nut side. Edge distances are measured in plates only. Read-only. | Copy a validated joint to every similar place (same profile pair, angle and position within tolerances, mirrored places included). The preview lists the places; parts already joined are skipped; stops at the first problem. |
 | `tekla_offset_curved_beam` | Offset a 3-point arc PolyBeam (start, arc point, end) to the concentric circle, `inward` or `outward`; the radius is read back after apply. |
 
 The joint tools take `showProgress=true` (off by default): while writing, the active 3D view zooms on the joint,

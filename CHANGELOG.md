@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tekla_read_joint` (fork, T1): reads the joint between two parts in one call — plates, bolt groups with smallest
+  pitch and edge distance per plate, welds, end cuts — and lists what to check (2.2 d0, 1.2 d0, washers). Read-only.
+  Not yet run on a live model.
+
 - Joint modelling (fork lot 7): `tekla_end_plate_joint`, `tekla_cleat_connection`, `tekla_notch_around`,
   `tekla_split_part` and `tekla_copy_joint`. Preview by default; one call writes one joint, checks that the
   model's weight balance is explained, takes everything back otherwise, then runs a local clash check.

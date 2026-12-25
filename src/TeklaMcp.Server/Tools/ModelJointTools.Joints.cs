@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -336,6 +336,24 @@ public static partial class ModelJointTools
         return result;
     }
 
+    [McpServerTool(Name = "tekla_read_joint", ReadOnly = true, OpenWorld = false)]
+    [Description(
+        "Read the joint between two parts A and B in one call, without a script: the plates linking them (size, thickness, grade, weight), the bolt groups " +
+        "(diameter, standard, hole, washers, positions, smallest pitch, smallest edge distance in each plate), the welds (throats, parts joined) and the end " +
+        "cuts. 'findings' lists what a checker should look at: a pitch under 2.2 d0, an edge distance under 1.2 d0 (EN 1993-1-8 table 3.3 minima, " +
+        "direction of the load not considered), a bolt outside its plate, washers other than one on the nut side. Edge distances are measured in the " +
+        "plates only, not in the rolled profiles. Changes nothing.")]
+    public static JointReading ReadJoint(
+        ITeklaModelService model,
+        [Description("GUID of part A (a beam or column of the joint).")] string partA,
+        [Description("GUID of part B (the other beam of the joint).")] string partB,
+        [Description("Other plates to read with the joint (stiffeners not linked to both parts): GUIDs separated by ',' or ';'.")] string? extraPlates = null,
+        [Description("true = include every bolt position (global mm); false (default) = counts and measures only.")] bool includePositions = false)
+    {
+        var reading = Checked(() => JointReader.Describe(model.ReadJoint(Id(partA, "partA"), Id(partB, "partB"), ToolHelpers.ParseList(extraPlates))));
+        if (!includePositions) foreach (var g in reading.BoltGroups) g.Positions.Clear();
+        return reading;
+    }
     [McpServerTool(Name = "tekla_copy_joint", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description(
         "Copy a validated joint between parts A and B (plates, welds, bolts, end cuts) to every similar place in the model: same pair of profiles, " +
