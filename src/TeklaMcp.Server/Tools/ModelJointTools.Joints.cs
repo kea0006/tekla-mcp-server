@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -341,7 +341,8 @@ public static partial class ModelJointTools
         "Read the joint between two parts A and B in one call, without a script: the plates linking them (size, thickness, grade, weight), the bolt groups " +
         "(diameter, standard, hole, washers, positions, smallest pitch, smallest edge distance in each plate), the welds (throats, parts joined) and the end " +
         "cuts. 'findings' lists what a checker should look at: a pitch under 2.2 d0, an edge distance under 1.2 d0 (EN 1993-1-8 table 3.3 minima, " +
-        "direction of the load not considered), a bolt outside its plate, washers other than one on the nut side. Edge distances are measured in the " +
+        "direction of the load not considered), a bolt outside its plate, and the TDA rules that can be read here: washers other than one on the nut side, " +
+        "a bolt class above 8.8, a plate grade above S275, a plate larger than a 2000 x 4000 sheet. Edge distances are measured in the " +
         "plates only, not in the rolled profiles. Changes nothing.")]
     public static JointReading ReadJoint(
         ITeklaModelService model,

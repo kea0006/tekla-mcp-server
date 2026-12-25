@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -47,6 +47,9 @@ public static class JointReader
                 plate.WidthMm = Math.Round(Math.Min(a, b), 1);
             }
             else r.Warnings.Add("Contour du plat " + p.Name + " illisible : dimensions et pinces non mesurées.");
+            if (GradeAbove(p.Material, 275)) r.Findings.Add("Plat " + p.Name + " : nuance " + p.Material + " au-dessus de S275 (règle TDA).");
+            if (plate.LengthMm > 4000 + 0.05 || plate.WidthMm > 2000 + 0.05)
+                r.Findings.Add("Plat " + p.Name + " : " + Mm(plate.LengthMm) + " x " + Mm(plate.WidthMm) + " mm dépasse le format de tôle 2000 x 4000 (règle TDA).");
             r.Plates.Add(plate);
         }
         string Name(string guid) => names.TryGetValue(guid, out var n) ? n : "";
@@ -92,6 +95,8 @@ public static class JointReader
             }
             if (!g.HolesOnly && (bg.WasherHead || bg.WashersNut != 1))
                 r.Findings.Add(label + " : rondelles " + (bg.WasherHead ? "1" : "0") + " côté tête et " + bg.WashersNut + " côté écrou (règle TDA : une seule, côté écrou).");
+            if (!g.HolesOnly && BoltClassAbove88(g.BoltStandard))
+                r.Findings.Add(label + " : boulons " + g.BoltStandard + " au-dessus de la classe 8.8 (règle TDA).");
             r.BoltGroups.Add(bg);
         }
         foreach (var w in source.Joint.Welds)
@@ -112,6 +117,20 @@ public static class JointReader
         foreach (var w in r.Welds)
             r.Summary.Add("Soudure " + w.MainName + " / " + w.SecondaryName + " : a = " + Mm(w.SizeAbove) + (w.SizeBelow > 0 ? " et " + Mm(w.SizeBelow) : "") + (w.Around ? ", périphérique." : "."));
         return r;
+    }
+
+    /// <summary>True when a steel grade name carries a yield above the limit: "S355J2" against 275.</summary>
+    public static bool GradeAbove(string? material, int limit)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(material ?? "", @"^\s*S\s*(\d{3})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success && int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) > limit;
+    }
+
+    /// <summary>True when a bolt standard name carries a class above 8.8 ("10.9", "12.9"); false when it names none.</summary>
+    public static bool BoltClassAbove88(string? standard)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(standard ?? "", @"(?<!\d)(\d{1,2})[.,](\d)(?!\d)");
+        return m.Success && int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) > 8;
     }
 
     /// <summary>Plane of an outline: x along its longest edge, normal by Newell's sum. Null for a degenerate outline.</summary>

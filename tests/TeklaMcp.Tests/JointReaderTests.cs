@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using TeklaMcp.Core.Joints;
 using TeklaMcp.Core.Models;
@@ -74,5 +74,21 @@ public class JointReaderTests
         var r = JointReader.Describe(s);
         Assert.False(r.BoltGroups[0].Edges[0].AllInside);
         Assert.Contains(r.Findings, f => f.Contains("hors du contour"));
+    }
+
+    [Fact]
+    public void Tda_rules_on_grade_bolt_class_and_sheet_size_are_reported()
+    {
+        var s = Source(16, 30, 60);
+        s.Joint.Plates[0].Material = "S355J2";
+        s.Joint.Plates[0].Contour = new List<Point3D> { P(500, 0, 0), P(500, 4200, 0), P(500, 4200, 100), P(500, 0, 100) };
+        s.Joint.Bolts[0].BoltStandard = "HR10.9-EN 14399";
+        var r = JointReader.Describe(s);
+        Assert.Contains(r.Findings, f => f.Contains("au-dessus de S275"));
+        Assert.Contains(r.Findings, f => f.Contains("format de tôle"));
+        Assert.Contains(r.Findings, f => f.Contains("au-dessus de la classe 8.8"));
+        Assert.False(JointReader.GradeAbove("S275JR", 275));
+        Assert.False(JointReader.BoltClassAbove88("SB8.8G-EN 15048"));
+        Assert.False(JointReader.BoltClassAbove88("7990"));
     }
 }
