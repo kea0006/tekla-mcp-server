@@ -682,6 +682,26 @@ public sealed partial class TeklaModelService
             .Where(p => !Eq(ModelGuid(p), self)).ToList();
     }
 
+    /// <summary>
+    /// A plate of a joint: a contour plate, or a flat bar modelled as a beam (profile PL10*200 — the usual way to
+    /// model a gusset). Without the second case a gusset drawn as a flat bar made the whole joint invisible
+    /// (live trial 2026-12-25: purlin cleat read as "no joint").
+    /// </summary>
+    private static bool IsPlateLike(TSM.Part part)
+    {
+        if (part is TSM.ContourPlate) return true;
+        if (!(part is TSM.Beam)) return false;
+        try
+        {
+            // TODO(windows): PROFILE_TYPE "B" = plate profile; the name test covers environments where it differs.
+            var type = "";
+            part.GetReportProperty("PROFILE_TYPE", ref type);
+            if (string.Equals(type, "B", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        catch { /* fall through to the name */ }
+        return System.Text.RegularExpressions.Regex.IsMatch(part.Profile?.ProfileString ?? "", @"^(PL|PLT|FL|FLT|FPL)\s*\d", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     public JointSource ReadJoint(string partA, string partB, IReadOnlyList<string> extraParts)
     {
         var model = GetConnectedModel();
@@ -696,17 +716,17 @@ public sealed partial class TeklaModelService
             };
             string ga = ModelGuid(a), gb = ModelGuid(b);
             // Plates joining A to B: reached from A and from B through welds and bolts between plates.
-            var plates = new Dictionary<string, TSM.ContourPlate>(StringComparer.OrdinalIgnoreCase);
+            var plates = new Dictionary<string, TSM.Part>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> Reach(TSM.Part from, string stop)
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var queue = new Queue<TSM.Part>();
                 queue.Enqueue(from);
                 while (queue.Count > 0 && seen.Count < 300)
-                    foreach (var next in LinksOf(queue.Dequeue()).OfType<TSM.ContourPlate>())
+                    foreach (var next in LinksOf(queue.Dequeue()).Where(IsPlateLike))
                     {
                         var g = ModelGuid(next);
-                        if (!seen.Add(g)) continue;
+                        if (Eq(g, ga) || Eq(g, gb) || !seen.Add(g)) continue;
                         plates[g] = next;
                         queue.Enqueue(next);
                     }
@@ -716,7 +736,8 @@ public sealed partial class TeklaModelService
             both.IntersectWith(Reach(b, ga));
             foreach (var extra in extraParts)
             {
-                if (!(SelectPart(model, extra) is TSM.ContourPlate plate)) throw new ArgumentException("Extra part " + extra + " is not a plate: only plates are copied.");
+                var plate = SelectPart(model, extra);
+                if (!IsPlateLike(plate)) throw new ArgumentException("Extra part " + extra + " is not a plate: only plates are copied.");
                 both.Add(ModelGuid(plate));
                 plates[ModelGuid(plate)] = plate;
             }
@@ -725,6 +746,8 @@ public sealed partial class TeklaModelService
             foreach (var g in both)
             {
                 var plate = plates[g];
+                if (!(plate is TSM.ContourPlate))
+                    result.Warnings.Add("Le plat " + plate.Name + " est un fer plat (" + plate.Profile.ProfileString + ", modélisé en poutre) : lu comme un plat ; une recopie le recrée en plat par contour.");
                 var solid = ReadFaces(plate.GetSolid()) ?? throw new InvalidOperationException("No solid for " + plate.Name + ".");
                 var big = solid.Faces.OrderByDescending(f => f.Loops.Max(l => SolidMath.LoopArea(l, f.Normal))).First();
                 var n = big.Normal;
